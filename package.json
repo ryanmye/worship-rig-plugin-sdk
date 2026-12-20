@@ -1,0 +1,15 @@
+{
+  "name": "worship-rig-plugin-sdk",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Worship Rig plugin API 1.0: spec, schemas, SDK, and rigp (validate, sign, verify, pack, catalogue)",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "bin": { "rigp": "tools/rigp.mjs" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "validate": "node tools/rigp.mjs validate examples/hello-importer",
+    "vectors": "node test/lib/vectors.mjs --write"
+  }
+}

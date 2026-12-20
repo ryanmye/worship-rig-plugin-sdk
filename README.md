@@ -1,0 +1,113 @@
+# Worship Rig plugin SDK
+
+The plugin API for [Worship Rig](https://github.com/ryanmye/worship-rig): the spec, its JSON schemas, a JavaScript
+SDK and `rigp`, a command-line tool. API **1.0**. MIT licensed.
+
+Plugins run as sandboxed JavaScript inside Rig, one hidden WebKit view each, and talk to Rig in JSON over a message
+channel. Each asks for its permissions up front, and Rig shows them before it enables anything.
+
+- **Rig 2.0** runs plugins behind a hidden developer switch (`spec/api.md` §15): importers and content packs, installed
+  from a folder.
+- **Rig 2.1** shows Settings › Plugins to everyone. Its **Available** list installs signed plugins from the catalogue
+  (§16, §19), and integrations (plugins that follow or control Rig for another app) run from 2.1.
+
+```text
+spec/api.md                  the API, for plugin authors: start here
+spec/permissions.md          what each permission allows, and how Rig words it
+spec/*.schema.json           manifest and message schemas (JSON Schema 2020-12)
+sdk/js/rig-plugin.js         the SDK: one ES module, no dependencies; copy it into your plugin
+tools/rigp.mjs               validate | sign | verify | pack | catalogue | keygen (Node 22, no dependencies)
+tools/release-plugin.sh      sign, pack, publish and list one plugin (for the catalogue's owner)
+examples/hello-importer/     a minimal importer plugin
+examples/manifests/          two sample manifests: an importer and a set-list follower
+test/vectors/                signing and catalogue test vectors, for other implementations
+```
+
+## Write a plugin
+
+1. Make a folder with a `manifest.json` (§4) and your entry file, and copy `sdk/js/rig-plugin.js` beside it.
+   `examples/hello-importer/` is a complete small one.
+2. Check it as you go:
+
+   ```sh
+   node tools/rigp.mjs validate path/to/your-plugin
+   ```
+
+3. In Rig 2.0 or later, turn on the developer switch (§15), then Settings › Plugins › **Install from folder…**.
+   **Reload** picks up your changes; the Web Inspector works on plugin views.
+4. Pack it to share it:
+
+   ```sh
+   node tools/rigp.mjs pack path/to/your-plugin          # writes <id>-<version>.zip and prints its sha256 and size
+   ```
+
+Use your own reverse-DNS `id` (`com.example.pads`). Your plugin may say it is "for Worship Rig", but may not use the
+name otherwise or claim to be official (§17). You may license your own plugin however you like.
+
+## rigp
+
+Node 22 or later, nothing to install. Exit codes: 0 ok, 1 problems found, 2 bad usage.
+
+```sh
+node tools/rigp.mjs validate <dir | manifest.json>   # schema, the rules a schema can't hold, file names
+node tools/rigp.mjs pack <dir> [-o out.zip]          # a deterministic zip, files at its root; prints sha256 and size
+node tools/rigp.mjs verify <dir | plugin.zip>        # SIGNATURE.json: every hash, no unlisted file, the signature
+node tools/rigp.mjs catalogue verify <index.json>    # a catalogue's shape and signature
+```
+
+`verify` checks signatures against the two public keys Rig pins (§16). `--trust <id>=<base64 key>` adds a key for
+one run, for tests; Rig itself trusts only its pinned keys.
+
+## Signing and the catalogue
+
+Only plugins signed with a key Rig pins install from the Available list. The project owner signs on his own machine;
+the private keys are never in a repository or CI. If you would like your plugin listed, open an issue on Worship Rig
+with a link to its public source.
+
+The commands, for the record (§16 and §19 have the formats):
+
+```sh
+node tools/rigp.mjs sign <dir> --key <private.pem> [--key-id rig-2026-a]   # writes SIGNATURE.json
+node tools/rigp.mjs catalogue add    --index <index.json> --key <pem> --zip <id-ver.zip> --url <https://…/id-ver.zip>
+                                     [--summary <line>]... [--no-summary]
+node tools/rigp.mjs catalogue revoke --index <index.json> --key <pem> --id <plugin id> --version <v> [--version <v>]...
+node tools/rigp.mjs catalogue sign   --index <index.json> --key <pem>
+node tools/rigp.mjs keygen <out-dir> <key-id>        # private.pem (mode 600) and public.txt, for a key rotation
+```
+
+`sign` refuses a key whose public half isn't the pinned key it names, dot files, symlinks, odd file names, an invalid
+manifest, and any file holding a private key. Each `catalogue` change verifies the current file first, bumps `seq`
+by one, sets `generated` and re-signs; `add` takes the entry from the signed zip itself and refuses a downgrade, new
+bytes under an old version, or a revoked version. With no `--summary`, `add` writes a short permissions summary from
+the manifest.
+
+### Releasing a plugin
+
+`tools/release-plugin.sh` does a whole release of one plugin from its own repository:
+
+```sh
+tools/release-plugin.sh --dry-run <plugin-dir> <private.pem> <worship-rig checkout>   # everything local, prints the plan
+tools/release-plugin.sh           <plugin-dir> <private.pem> <worship-rig checkout>   # the same, then asks y/N
+```
+
+It takes the plugin folder as committed at HEAD (`git archive`, so uncommitted files are never released), signs,
+verifies, packs and verifies the zip, and updates a copy of the catalogue. A real run then shows the plan and asks
+before it creates the GitHub release `v<version>` in the plugin's repository (`--repo owner/name`, default: the
+origin remote) with the zip attached, checks the uploaded asset's sha256, and writes the signed catalogue to
+`docs/site/plugins/index.json` in the checkout. Committing and pushing the catalogue is left to you; it prints the
+commands. It needs `gh`, signed in, for a real run.
+
+## Tests
+
+```sh
+npm test                      # node --test; no install step, there are no dependencies
+node test/lib/vectors.mjs --write   # rebuild test/vectors/ after a deliberate format change
+```
+
+`test/vectors/` holds a signed plugin, its zip, a signed catalogue, canonical JSON cases and cases that must fail,
+all made with a throwaway test key whose public half is in `vectors.json` (its seed is public in
+`test/lib/vectors.mjs`, so never trust it outside tests).
+
+## Licence
+
+MIT (`LICENSE`): the spec, the schemas, the SDK and the tools.

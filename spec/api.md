@@ -1,0 +1,846 @@
+# Worship Rig plugin API 1.0
+
+Status: **1.0**, for Worship Rig 2.0. Importers and content packs are final. **Integrations are a draft**: Rig runs them
+from 2.1, and their methods may still change before then. Licence: MIT (this file, the schemas and the SDK).
+
+This is the contract between Worship Rig ("Rig", "the host") and a plugin. The machine-readable parts are
+[`manifest.schema.json`](manifest.schema.json) and [`messages.schema.json`](messages.schema.json) (JSON Schema
+2020-12); [`permissions.md`](permissions.md) covers permissions in more detail. Where this file and a schema disagree,
+that's a bug: report it.
+
+Contents: 1 Kinds · 2 Runtime · 3 Package · 4 Manifest · 5 Settings · 6 Lifecycle · 7 Channel · 8 Messages ·
+9 Methods · 10 Events · 11 Errors · 12 Rate limits · 13 Permissions · 14 Versioning · 15 Developer switch ·
+16 Signing · 17 Names and "official" · 18 Tools · 19 The catalogue
+
+## 1. Kinds
+
+| Kind | What it does | Code | Rig runs it from |
+|---|---|---|---|
+| `importer` | Reads files the user picks; writes My Samples, My Pads or patch packs through the host | JavaScript | 2.0 |
+| `integration` | Follows or controls Rig for an outside app (a set-list app, a stage display) | JavaScript | 2.1 (draft) |
+| `content` | A manifest plus folders in Rig's existing sample, patch-pack and pad formats | none | 2.0.x |
+
+Audio plugins (AU, VST3, CLAP) are native code. They are not part of this API.
+
+## 2. Runtime
+
+- **One hidden WebKit view per plugin.** Rig loads your `entry` file as an **ES module** into a blank page at
+  `rig-plugin://<id>/`, in a hidden WKWebView. That is a separate WebKit process: if your code crashes or hangs, Rig's
+  window and its audio carry on.
+- **JSON over a message channel.** Your only way to talk to Rig is the channel in §7: one JSON message at a time. There
+  is no socket, no port and no token.
+- **No network in Rig 2.0.** The page's Content Security Policy, sent as a header and as a meta tag, is
+  `default-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';
+  worker-src 'self'`, with no `unsafe-eval`. You can `fetch` only your own files and the stream URLs `fs.open` gives
+  you; a worker must be one of your own files. (Integrations get brokered network access through `net.*` in 2.1; it
+  never comes from the page itself.)
+- **Features that are off.** WebRTC (`RTCPeerConnection`), WebTransport, media capture (`navigator.mediaDevices`,
+  screen capture), speech recognition and synthesis, notifications, push, background fetch, link preconnect and
+  prefetch, and DNS prefetch. Downloads, new windows, file panels and dialogs are refused. Rig checks at every start
+  that `RTCPeerConnection`, `WebTransport`, `navigator.mediaDevices` and `speechSynthesis` are absent, and refuses the
+  run if one is there (it fails closed).
+- **Don't touch `speechSynthesis`.** On macOS 15 (WebKit 7620–7621) the property can still be there with speech
+  off, and WebKit ends a page that reads it; Rig counts that as a crash (§6). Where a WebKit keeps speech on in a
+  plugin page, Rig refuses every start with "sandbox: this macOS can't sandbox plugins…".
+- **Only your own files.** The page can load only the files in your package (§3), each once for free (§12.1).
+  Nothing else on the Mac is reachable, except through handles the user grants (§13).
+- **A browser, not Node.** There are no Node APIs (`fs`, `child_process`, `require`). You have what a WebKit page has:
+  `fetch`, `TextDecoder`, `DecompressionStream`, `AbortController`, Web Audio. No `eval` or `new Function`. Assume no
+  WebAssembly: the policy has no `wasm-unsafe-eval`.
+- **Nothing persists in the page.** The view uses a non-persistent data store, so `localStorage` and IndexedDB are
+  empty at every start. Use `storage.get` / `storage.set` (§9).
+- **Nothing you send reaches the audio thread.** Calls go through the same controller a phone remote uses, and every
+  check (files, size, rate, permissions) runs in Rig, never in your page.
+
+## 3. Package
+
+A plugin is a folder:
+
+```text
+manifest.json        required (§4)
+main.js              your entry, if the kind has code; any other files it imports or fetches
+SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never write it by hand
+```
+
+- Paths are `/`-separated and relative. No symlinks. Every file's path follows the same rule as a manifest path
+  (§4.3): ASCII letters, digits, `_`, `-`, `.` and space; no backslash or control character; no segment starting with
+  `.` or `~`; segments ≤ 255 characters, the path ≤ 1024. Two paths that differ only in case are refused (APFS would
+  merge them). `~` is reserved because `rig-plugin://<id>/~f/…` is where `fs.open` streams live.
+- **Dot files are skipped; `__MACOSX` is refused.** A folder install (Install from folder…, Reload) copies your files
+  and skips every dot file and dot folder (`.DS_Store`, `.git`). It refuses the whole install for a symlink, a
+  device, FIFO or socket, a `__MACOSX` folder, two names that differ only in case, or a path that breaks the rule
+  above. `rigp validate` warns about dot files and `rigp pack` leaves them out of the zip, so what you test is what
+  Rig installs. A signed plugin is different: it lists every file in `SIGNATURE.json`, and a dot file beside it is
+  refused (§16), by Rig and by `rigp verify` (and so by `validate` and `pack` on a signed folder).
+- **Bundle the SDK.** Copy `sdk/js/rig-plugin.js` into your folder and `import` it; Rig serves only your files.
+- A plugin is distributed as a zip of that folder, with `manifest.json` at the top level (`rigp pack`, §18).
+- Rig installs it under `~/Library/Application Support/Worship Rig Native/Plugins/<id>/<version>/` (mode 0700),
+  with an `installed.json` of `{id, version, files: {path: sha256}, installedAt, signed}`. It serves a file only while
+  its hash still matches that list, and never through a link.
+- **Every install lands disabled.** Only the permission sheet (§13) enables a plugin; see §6 for what Enable does.
+- Your settings and storage live beside it and survive updates. **Remove** deletes the code, your storage, your
+  settings and your Keychain items; **content it installed stays**, because it belongs to the user.
+
+## 4. Manifest
+
+`manifest.json` is one JSON object. Unknown fields are refused, so a typo can't pass silently.
+
+### 4.1 Fields
+
+| Field | Required | Meaning |
+|---|---|---|
+| `api` | yes | The API version you wrote for, `MAJOR.MINOR`, e.g. `"1.0"` |
+| `id` | yes | Reverse-DNS, 3–64 characters of `a-z 0-9 . -`, at least two labels, e.g. `com.example.pads`. Fixed once published. `com.ryanmye.*` is reserved for Ryan's own plugins: not enforced in Rig 2.0, where the developer switch is the gate (`rigp validate` warns); from 2.1, a `com.ryanmye.*` id installs only with Ryan's signature (§16) |
+| `name` | yes | Display name, 1–64 characters |
+| `version` | yes | [Semantic version](https://semver.org), e.g. `"1.2.0"` |
+| `author` | yes | Display text, 1–100 characters |
+| `description` | no | Display text, at most 1000 characters |
+| `kind` | yes | `importer`, `integration` or `content` |
+| `minRig` | yes | The lowest Rig release you support, `MAJOR.MINOR.PATCH`, e.g. `"2.0.0"` |
+| `entry` | code kinds | The `.js` file Rig loads as a module. Required for `importer` and `integration`; not allowed for `content` |
+| `license` | yes | One SPDX licence id (`MIT`, `PolyForm-Noncommercial-1.0.0`) or `LicenseRef-…`. Shown to the user; Rig doesn't enforce it |
+| `permissions` | yes | What you ask for (§13). May be `{}`. Must be `{}` for `content` |
+| `settings` | no | The settings form Rig draws for you (§5). Not allowed for `content` |
+| `settingsVersion` | no | An integer ≥ 1, default 1. Raise it when your settings change shape (§5.3). Not allowed for `content` |
+| `importer` | importers | `{ "outputs": [...] }`: what the importer produces, any of `samples`, `pads`, `patches`; each must also be in `permissions.write` |
+| `integration` | integrations | `{ "keepPlayingOnDisconnect": true }` (optional field): Rig stays where it is if your outside app drops |
+| `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
+
+Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
+
+### 4.3 Text, paths and patterns
+
+- **Display text** (`name`, `author`, `description`, every `label`, choice values, item names, `status` and
+  `ui.notify` text) has no control characters (C0, DEL, C1), no line or paragraph separators, no bidi controls
+  (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), no invisible characters (U+200B, U+2060–U+2064, U+FEFF), no
+  interlinear annotation (U+FFF9–U+FFFB), no tag characters (U+E0000–U+E007F) and no lone surrogates, and at most 4
+  combining marks in a row. U+200C and U+200D are allowed (emoji and some scripts need them). Labels are 1–200
+  characters. The SDK's `cleanText(text, max)` makes any string fit. The schemas' `plainText` pattern is an ECMA-262
+  pattern in Unicode mode (`\u{…}`, `\p{…}`); an ICU host writes `\u{E0000}` as `\x{E0000}`.
+- **Paths** in the manifest (`entry`, content folders) and in staging are relative ASCII paths: segments of letters,
+  digits, `_`, `-`, `.` and space that start with a letter, digit or `_` and don't end in a space or `.`; at most 255
+  characters a segment and 1024 a path. So `..`, `/x`, `.x`, `~x`, `a//b`, `C:x` and backslashes are all refused.
+- **Patterns match the whole value**, and no value matched by a pattern may contain a line terminator. (A host whose
+  regex engine lets `$` match before a final newline, such as `NSRegularExpression`, must anchor with `\z` or refuse
+  line terminators first.)
+- Sizes are in characters (Unicode code points) unless they say bytes.
+
+### 4.2 Example
+
+```json
+{
+  "api": "1.0", "id": "com.example.hello-importer", "name": "Hello importer", "version": "1.0.0",
+  "author": "Ryan Ye", "kind": "importer", "minRig": "2.0.0", "entry": "main.js", "license": "MIT",
+  "permissions": {
+    "read": [{ "pick": "folder", "label": "A folder of WAV files named by note", "types": [".wav"] }],
+    "write": ["samples"], "convert": true, "quotaGB": 2 },
+  "importer": { "outputs": ["samples"] },
+  "settings": [{ "key": "release", "type": "number", "label": "Release (s)", "min": 0, "max": 5, "default": 0.3 }]
+}
+```
+
+More: `examples/manifests/` (the first two plugins Rig plans: an importer and a set-list follower).
+
+## 5. Settings
+
+### 5.1 Field types
+
+Every field has `key` (a letter, then letters, digits or `_`, up to 64), `type` and `label`; `required: true` is
+allowed on any type. Keys must be unique.
+
+| Type | Value your plugin sees | Extra fields |
+|---|---|---|
+| `text` | a string of at most 1024 characters | `default` (string) |
+| `number` | a number, or `null` when switched off | `default`, `min`, `max` (numbers; `min ≤ default ≤ max`); `off: true` adds an Off switch |
+| `bool` | `true` or `false` | `default` (boolean) |
+| `choice` | one of the choice values | `choices: [{value, label}]` (required, 1–64 of them, values 1–64 characters and unique); `default` (a value) |
+| `lan-host` | a host name or IP address, at most 253 characters | `default` (string). Rig checks it is on the local network when it is used (§13) |
+| `secret` | a string of at most 1024 characters | none: a secret has no default. Rig masks it and never logs it |
+| `map` | an object of at most 64 names (1–64 characters) to numbers or strings of at most 256 characters | `default` (object) |
+
+At most 32 fields. All values together are at most **16 KiB** of JSON, so `welcome.settings` always fits in a message.
+
+**Secrets.** Rig stores `secret` values in the macOS Keychain (service
+`com.ryanmye.worshiprig.native.plugin.<id>`), not with the other settings, which live in Rig's preferences. A secret
+never appears in Rig's log, a diagnostics export, a backup, or a settings export, and `$setting:` can't point at one.
+When Rig refuses a message, it logs the type and method only, never the arguments, so a refused call can't echo a
+secret into the log. Rig also redacts any secret value it finds in your `log` text, including one split up by invisible
+characters or combining marks.
+
+### 5.2 Values
+
+- Rig draws the form, checks values against the field, and stores them. You get them in `welcome.settings` and from
+  `settings.get`, as one object keyed by `key`.
+- A field the user never set has its `default`. A field with neither value nor default is absent from the object.
+- A plugin with a `required` field is not started (an importer can't Run) until the field has a value: Rig says
+  "fill in its settings first". If the user clears a required field while the plugin runs, it keeps running and gets
+  `settings.changed` without that field; only the next start is refused.
+- **How the form edits each type.** A `map` is typed as one `name = value` line per entry (at most 64 lines, blank
+  lines ignored, spaces around the name and value trimmed); a value that reads as a number is stored as a number,
+  anything else as a string. A `number` with `off: true` has an Off switch, which stores `null`.
+- When the user changes settings while you run, you get the event `settings.changed` with the whole new object.
+
+### 5.3 settingsVersion migration
+
+Raise `settingsVersion` when a new version of your plugin changes what its settings mean (renames a key, changes a
+unit). On the first start after such an update, Rig has values stored under an older version:
+
+1. You send `hello`.
+2. Rig calls **`settings.migrate {from, to, values}`** on you, before `welcome`. `from` is the stored version, `to` is
+   your manifest's. Return `{values}`: the settings in the new shape. With the SDK, pass
+   `createPlugin({ migrate(from, to, values) { … return newValues; } })`; with no `migrate`, the SDK returns the values
+   unchanged.
+3. Rig checks the returned values against your new `settings`: anything that doesn't fit takes its default. It stores
+   them under the new version and sends `welcome` with them.
+
+If you fail, time out (5 s), or the stored version is newer than yours (a downgrade), Rig keeps the stored values that
+still fit the new fields and uses defaults for the rest. Without stored values (a first install) there is no migration.
+
+## 6. Lifecycle
+
+```text
+installed ── start ──▶ starting ── hello ──▶ [settings.migrate] ── welcome ──▶ running ── stop ──▶ bye ──▶ stopped
+```
+
+- **Enable is not Start.** Enabling a plugin (approving its sheet) allows it to run; it doesn't start it. The one
+  exception: a quiet upgrade (§13) of a plugin that was running starts the new version.
+- **Start.** The user starts a plugin by hand (an importer with Run, after picking the files it reads). Every enabled
+  plugin, importer or integration, also starts when Rig launches, once the audio engine is up, unless safe start is
+  on. A start asked for while the plugin is still stopping runs once the stop has finished.
+- **Hello.** Send `hello` as soon as your module runs. It must arrive within **10 s**, and its `api`, `id` and
+  `version` must match the installed manifest; otherwise Rig stops the plugin.
+- **Welcome.** Rig answers with `welcome`: its own API version, the Rig version, the grants, your settings and your
+  run limits. Don't call methods before it arrives: a call before `welcome` is `invalid` (the SDK refuses it locally).
+- **Running.** An importer's work is driven by Rig's calls: `importer.scan`, then (after the user ticks items)
+  `importer.import`, perhaps `importer.cancel`. An integration does its own work, reporting with `status`.
+- **Health.** Rig sends `ping {n}` every 5 s; answer `pong {n}` (the SDK does). No `pong` within 15 s and the plugin is
+  dropped and restarted.
+- **Stop.** Rig sends `stop {reason}`, waits **2 s** for `bye`, then closes the view. Answer `bye` once you've
+  tidied up; don't start new work. Rig stops a plugin on Quit, Disable, Remove, Reload, the developer switch going
+  off, a revocation, misbehaviour (§12), or an importer being idle for **600 s**.
+- **Idle.** An importer is idle when it has made no call and answered none for 600 s. `progress` messages don't count;
+  the clock doesn't run while one of its conversions does. Rig checks every 30 s, so the stop comes between 600 and
+  630 s; Rig 2.0 sends no `stop.warning` first (§10).
+- **Reload** (developer switch, §15) reinstalls the plugin from the folder it was installed from, by the same rules as
+  an install: the same permissions reinstall quietly, new ones show the sheet (§13). If that folder now holds another
+  plugin (another `id`), Reload refuses with `other-plugin` and changes nothing.
+- **While stopping.** Once Rig has sent `stop`, `ui.notify`, `rig.act` and every other call answer `stopped`, except
+  `storage.get` and `storage.set`, which still work, and `log`, which is still recorded, so you can save state and say
+  why. After `bye`, or when the 2 s run out, nothing more is answered. The SDK does the same: in an `onStop` handler,
+  `storage` works and other calls reject with `stopped`; a storage call still unanswered when `bye` goes out rejects
+  with `stopped`. Your `fs.open` streams end, and a new request for one gets HTTP 404.
+- **Crashes.** If the page's process dies, Rig restarts it after 1 s, then 5 s, then 30 s. Three crashes within 10
+  minutes leave the plugin Stopped until the user starts it again. A page WebKit ends for reading `speechSynthesis`
+  (§2) is a crash too.
+- **Safe start.** Holding ⌥ while Rig launches starts no plugin by itself; the user can still start one by hand.
+
+## 7. Channel
+
+- **Plugin → host:** `window.webkit.messageHandlers.rigPlugin.postMessage(text)`, where `text` is **one message as
+  JSON text** (a string, not an object), so its size and syntax can be checked exactly.
+- **Host → plugin:** Rig calls `window.__rigPlugin.receive(text)` with one message as JSON text. Define it before you
+  send `hello`; Rig sends nothing before `hello`.
+- In Rig 2.0 this transport is a small script Rig adds to the page. It hands each message over a `MessagePort` to
+  Rig's channel, which runs in a separate script world with its own bucket (100 a second, burst 200, §12): the page
+  itself has no native handler. Nothing changes for a plugin.
+- The SDK (`rig-plugin.js`) does both; you rarely need this section.
+
+## 8. Messages
+
+### 8.1 Envelope
+
+- Every message is a JSON object with `v: 1` and a type `t`.
+- A message is at most **64 KiB** (65 536 bytes of UTF-8 JSON text). The one exception is an `out.write` call, which
+  may also carry one chunk: up to 64 KiB plus the base64 of `limits.chunk` bytes.
+- **Readers ignore fields they don't know**, so later minor versions can add fields. Rig refuses an unknown `t`.
+- **Each direction has its own types.** A plugin sends only `hello`, `call`, `result`, `status`, `progress`, `log`,
+  `pong` and `bye`; Rig sends only `welcome`, `call`, `result`, `event`, `ping` and `stop`. The schema's entry points
+  `#/$defs/fromPlugin` and `#/$defs/fromHost` hold these rules, including which methods each side may call (§9.1).
+  Rig validates a plugin's messages against `fromPlugin`.
+- A plugin message of the wrong direction (a `welcome`, `event`, `ping` or `stop` from a plugin) is refused as
+  `invalid` and counts toward "20 in a minute → stopped" (§12). A `call` to a method that goes the other way (a plugin
+  calling `importer.scan`) answers `unknown-method`.
+- **Rig stamps the source.** Rig knows which plugin a message came from by the view it arrived on, and marks
+  everything it does for the plugin `by: "plugin:<id>"`. Any `by`, `tier` or `source` field a plugin puts
+  in a message is ignored (as an unknown field) and never trusted.
+
+### 8.1.1 Message budgets
+
+Every message must fit in 64 KiB. These caps keep each one inside it:
+
+| Message | Cap |
+|---|---|
+| `welcome` | `settings` ≤ 16 KiB of JSON (§5.1); `grants.read` ≤ 16 handles |
+| Calls waiting for Rig's answer | ≤ 256 per plugin; one more answers `busy` |
+| `status`, `ui.notify` | `text` ≤ 80 characters |
+| `log` | `text` ≤ 2048 characters |
+| `progress` | ≤ 100 items, each `name` ≤ 128 characters, each count ≤ 2^40; send only the items that changed |
+| `fs.list` result | one page: ≤ `limit` entries (default and most 1000; Rig makes the page smaller if it would pass 60 KiB) |
+| `importer.scan` result | one page: ≤ `limit` items (at most 100), each `name` ≤ 128 characters |
+| `importer.scan`, a whole scan | ≤ 2000 items in ≤ 40 pages (about 2.6 MB at most), keys unique across pages |
+| The SDK's send queue | ≤ 1000 messages and ≤ 32 MiB of text; past either, `call()` answers `busy` |
+| `importer.import` call | ≤ 500 keys; Rig sends more in further calls |
+| `out.write` call | 64 KiB plus the base64 of one chunk |
+| `storage.set` | the value must fit in one message (the whole store is 256 KB) |
+| `settings.migrate` result | ≤ 32 values (the 16 KiB settings cap) |
+| Your page's own requests (`rig-plugin://<id>/…`) | not messages, but limited too: first load of each file free, then 20 a second, burst 100 (§12.1) |
+
+### 8.2 Message types
+
+| `t` | Way | Fields |
+|---|---|---|
+| `hello` | plugin → host | `api`, `id`, `version`: must match the installed manifest |
+| `welcome` | host → plugin | `api` (the host's), `rig` (its version), `grants`, `settings`, `limits` |
+| `call` | both | `id`, `method`, `args` (an object; may be left out when a method takes none) |
+| `result` | both | `id` (the call's), `ok`; then `value` when `ok` is true, or `error {code, message}` when false |
+| `event` | host → plugin | `name`, `data` (§10) |
+| `status` | plugin → host | `state`, `text` (≤ 80 characters, optional) |
+| `progress` | plugin → host | `state`, `items[]`, `done`, `failed`, `total` (all but `state` optional) |
+| `log` | plugin → host | `level` (`debug`, `info`, `warn`, `error`), `text` (≤ 2048 characters) |
+| `ping` | host → plugin | `n`, an integer |
+| `pong` | plugin → host | `n`, the ping's |
+| `stop` | host → plugin | `reason` |
+| `bye` | plugin → host | none |
+
+**`call` and `result`.** Either side can call. The caller picks the `id`, unique among its own unanswered calls; each
+side numbers its own calls, and a `result` always answers a call that went the other way. Every call gets exactly one
+result.
+
+- An `id` is an integer from 0 to 2^53−1 (9 007 199 254 740 991), or a string of 1–64 printable ASCII characters
+  (`!` to `~`, no space). Ids compare by JSON type and value: `1` and `"1"` are different ids; `1.0` parses as `1`.
+- A `call` whose `id` repeats one of the caller's still-unanswered calls is `invalid`: Rig counts it and sends no
+  answer (the first call with that id is still answered); the SDK ignores such a host call and logs a warning.
+- At most **256** of a plugin's calls may wait for Rig's answer at once; one more answers `busy`.
+- A `result` must answer a call the other side made and hasn't had answered yet. A `result` for an unknown id, or a
+  second `result` for the same call, is `invalid` (Rig counts it toward "20 in a minute → stopped"; the SDK ignores it).
+
+**`welcome`.** `grants` repeats what the user granted. For an importer, `grants.read` is a list of **handles**
+`{h, label}`, one per file or folder the user picked, where `label` is the picked item's name. The list is in the order
+of the manifest's `read` entries. An entry with no usable pick (never picked, forgotten, its file or folder is gone, or
+it couldn't be opened within 2 s, as on a hung network volume) has **no handle and no placeholder**: the list is shorter
+than `read`, and every later handle moves up one place. So handle *i* is the *i*-th entry that has a pick, not always
+`read[i]`; when it matters, tell picks apart by what `fs.stat` finds. At most 16. For an integration, `grants.read` is a
+list of topics. Other keys repeat the granted manifest permissions. `limits` holds this run's numbers: `quotaGB`
+(importers) and `chunk` (the largest decoded `out.write` chunk, in bytes); Rig may add others.
+
+**`status`.** `state` is one of `ok`, `connecting`, `retrying`, `bad-config`, `warning`, `error`; Rig shows it as the
+plugin's status light. `text` says why. (The call `status.set` does the same with a result.) Rig refuses a `status`
+or `ui.notify` whose text isn't display text (§4.3) rather than cleaning it (the SDK's `cleanText` makes text fit);
+`log` text is cleaned for display instead.
+
+**`progress`.** For importers. `state` is `scanning`, `importing`, `done`, `failed` or `cancelled`. Each item is
+`{key, name?, state, done?, total?}` with `state` one of `waiting`, `converting`, `done`, `failed`, `cancelled`.
+Send only the items that changed since your last report (at most 100); Rig keeps the latest state per `key`. An item
+has **only** those five fields: Rig refuses a `progress` whose item has any other (`invalid`), and the SDK drops
+other fields before it sends. Every count (`done`, `failed`, `total`, and an item's `done` and `total`) is an
+integer from 0 to 2^40. At most 10 a second: Rig drops the extra ones without an answer. The SDK coalesces, merging
+items by `key` so none is lost.
+
+**`stop`.** `reason` is a short word. Today's reasons are `quit`, `disable`, `remove`, `reload`, `developer-off`,
+`revoked`, `idle`, `suspended`, `mismatch` (a `hello` that didn't match) and `user`. `user` also covers an importer
+that ignored `importer.cancel` (§9.3). More may come: treat any reason the same way.
+
+## 9. Methods
+
+### 9.1 Method index
+
+Calls go plugin → host unless the Way column says host → plugin. "Needs" is the permission (§13).
+
+| Method | Way | Kind | Needs |
+|---|---|---|---|
+| `rig.info` | plugin → host | all | — |
+| `settings.get` | plugin → host | all | — |
+| `settings.migrate` | host → plugin | all | — |
+| `storage.get` | plugin → host | all | — |
+| `storage.set` | plugin → host | all | — |
+| `status.set` | plugin → host | all | — |
+| `ui.notify` | plugin → host | all | `notify` |
+| `fs.list` | plugin → host | importer | `read` |
+| `fs.stat` | plugin → host | importer | `read` |
+| `fs.open` | plugin → host | importer | `read` |
+| `out.begin` | plugin → host | importer | `write` |
+| `out.write` | plugin → host | importer | `write` |
+| `out.mkdir` | plugin → host | importer | `write` |
+| `out.commit` | plugin → host | importer | `write` |
+| `out.abort` | plugin → host | importer | `write` |
+| `convert` | plugin → host | importer | `convert` |
+| `convert.cancel` | plugin → host | importer | `convert` |
+| `importer.scan` | host → plugin | importer | — |
+| `importer.import` | host → plugin | importer | — |
+| `importer.cancel` | host → plugin | importer | — |
+| `rig.get` | plugin → host | integration | `read` (topics) |
+| `rig.subscribe` | plugin → host | integration | `read` (topics) |
+| `rig.act` | plugin → host | integration | `actions` |
+| `net.ws.open` | plugin → host | integration | `net` |
+| `net.ws.send` | plugin → host | integration | `net` |
+| `net.ws.close` | plugin → host | integration | `net` |
+| `net.http` | plugin → host | integration | `net` |
+| `action.invoke` | host → plugin | integration | `exports` |
+
+A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
+
+Rig checks a call's method name **before** it applies the schema: a name it doesn't know, or one that goes the other
+way, answers `unknown-method` (the schema's `method` enum lists 1.0's methods, and would say `invalid`). Then a known
+method's `args` are checked against the schema (`invalid`), then the permission (`no-permission`).
+
+### 9.2 All kinds
+
+- **`rig.info {}`** → `{rig, api, methods}`: the Rig version, the host's API version, and the methods this host has.
+- **`settings.get {}`** → the settings object (§5.2).
+- **`settings.migrate {from, to, values}`** (host → plugin) → `{values}`. See §5.3.
+- **`storage.get {key}`** → the stored JSON value, or `null`. **`storage.set {key, value}`** → `null`; a `null` value
+  deletes the key. Keys are 1–128 characters. The whole store is at most **256 KB** of JSON; a write past that answers
+  `too-large`. Storage survives restarts and updates, and is deleted with the plugin.
+- **`status.set {state, text}`** → `null`. The same as a `status` message, with an answer.
+- **`ui.notify {text}`** → `null`. A toast in Rig, `text` 1–80 characters of display text (§4.3), at most one per
+  10 s.
+
+### 9.3 Importers
+
+The user picks files and folders before a run (your `read` permission says what to offer). You get **handles**, never
+paths: opaque ids of 1–64 characters of `A-Z a-z 0-9 _ -`.
+
+**Picks and what they show.**
+
+- Each `read` entry has its own picker. Rig keeps the pick bound to that entry's **index**, with the entry's `pick`,
+  `label` and `types`. A new version that changes the entry at that index in any way (its `pick`, `label` or
+  `types`), or moves entries around, voids the pick: the user is asked again. Rig can forget one pick or all of a
+  plugin's picks; a running importer is then stopped with reason `revoked`.
+- A folder pick lists its folders and the files whose extension is in the entry's `types` (compared without case);
+  nothing else is listed or opened. A file pick is that one file.
+- **Hidden items** (a name starting with `.`, or a file or folder with the hidden flag) are never listed or opened.
+- A **symlink** is listed only when its target is inside the picked folder and not hidden. **Hard links** are ordinary
+  files and are accepted.
+- A path where a handle goes, a handle from another plugin or run, or one Rig never gave out answers `scope`; a value
+  that isn't a string is `invalid`. An entry that has gone since it was listed (deleted, or moved out of the pick)
+  answers `scope` from `fs.list`, `fs.stat` and `fs.open`.
+- A run hands out at most **100 000** handles (picks and listed entries); past that, `fs.list` answers `too-large`. A
+  folder of more than **20 000** entries answers `too-large` from `fs.list`.
+
+**Reading.**
+
+- **`fs.stat {h}`** → `{name, kind, bytes}`: `kind` is `file` or `folder`; `name` has no path.
+- **`fs.list {h, cursor?, limit?}`** → `{entries: [{h, name, kind, bytes}], next?}` for a folder handle, one page at a
+  time. `limit` is 1–1000 (default 1000); Rig may return fewer so the result stays under 60 KiB. If `next` is present,
+  call again with `cursor: next` for the next page; its absence means the end. A cursor is an opaque string of 1–256
+  printable ASCII characters, good only for that handle and this run. Each entry has its own handle.
+
+  **How Rig makes cursors.** A cursor is a random token that names an entry in Rig's own table for this run (handle,
+  position), or a token Rig authenticates (an HMAC with a per-run key) over the same. It never encodes a path or an
+  offset that Rig trusts as given. An unknown, expired or forged cursor, or one made for another handle, answers
+  `scope`. Replaying a cursor within the run returns the same page, which is harmless. Rig 2.0 keeps at most 256
+  cursors a run (the oldest unused one goes first), each for 600 s after its last use.
+- **`fs.open {h}`** → `{url, bytes}` for a file handle. `url` is on your own origin (`rig-plugin://<id>/~f/<h>`) and
+  supports HTTP `Range`, so you can `fetch` a 12 GB file in pieces without base64. These streams have their own limits,
+  apart from §12.1:
+  - **4 running and 4 waiting** per plugin, and 8 running across all plugins. Past them, HTTP 503.
+  - New stream requests take from a bucket of **40 a second, burst 80**; over it, HTTP 503. Each 503 counts as a
+    rate-limited event (§12).
+  - One response carries at most **16 MiB**: a longer `Range` is cut short, and `Content-Range` says where it ends.
+    A request without a `Range` for a file over 16 MiB answers **413**; a multi-range or unsatisfiable `Range`
+    answers **416**. Only `GET` (anything else: 405).
+  - Once Rig has sent `stop`, streams end and a new request gets 404.
+
+**Writing.** Each `importer.import` call names its own staging area `out`. Rig deletes the area when that call is
+answered, and an `out` from another call answers `scope`.
+
+- **`out.begin {out, kind, slug}`** → `null`. Starts one item in `out`. `kind` is `samples`, `pads` or `patches` (it
+  must be in your `write` permission); `slug` is the folder name it will get (`a-z 0-9 -`, up to 64). One item is
+  open per `out` at a time: `out.commit` or `out.abort` before the next `out.begin` (`busy` otherwise).
+- **`out.write {out, path, b64, append?}`** → `null`. Writes base64 data (at most `limits.chunk` bytes decoded; more
+  answers `too-large`) to `path` inside the open item. `append: true` adds to the file; otherwise it is created or
+  replaced. `path` is a staging path (§4.3) of at most **16** segments: one that isn't (`..`, absolute, a dot name,
+  too deep) answers `scope`, and one that clashes with another in the item (only case differs, or a file where a
+  folder is) answers `invalid`. At most 8 writes may wait at once (one more: `busy`), and a write to a path a
+  conversion is still writing answers `busy`. A write that answers `timeout` may or may not have landed (it may have
+  been sent before it timed out), so don't retry an `append` blindly: write the file again from the start, or
+  `out.abort` the item.
+- **`out.mkdir {out, path}`** → `null`. The same path rules.
+- **`convert {src, dst, format, rate?}`** → `{bytes}`. Rig converts audio for you: `src` is a granted file handle or
+  `"<out>:<path>"` in the same open item; `dst` is `"<out>:<path>"`, ending `.m4a` for `aac` or `.wav` for `wav`;
+  `format` is `aac` or `wav`; `rate` is 44100 or 48000 (default 48000). This is how most of an import's bytes should
+  be produced: far faster than writing them yourself.
+  - Rig reserves the output against the quota before it starts: the 16-bit PCM size of the source at `rate` (for
+    `aac`, 192 kb/s per stereo pair) × 1.25 + 1 MiB. Over the quota or the disk floor, the conversion doesn't start.
+  - At most 2 run and 16 wait per run (one more: `busy`); each may take 120 s (then `timeout`). Writing a file a
+    conversion is still writing, or reading one as `src`, answers `busy`.
+  - An 8-channel source converted to `aac` answers `failed` (macOS's converter refuses it); convert it to `wav`, or
+    to fewer channels first.
+- **`convert.cancel {}`** → `null`. Every conversion of yours still running answers `cancelled`.
+- **`out.commit {out, manifest?}`** → `{installed, rescanned}`. `installed` is the folder name. In order, Rig:
+  1. deletes the item's `raw/` folder and walks what is left;
+  2. checks the files against the kind's list below, each file's header against its extension, and the `samples`
+     `manifest`; macOS's audio framework must open each audio file it can read;
+  3. checks for **collisions**: a slug already in the destination (in any case), or, for `samples` and `patches`, a
+     slug in another My Samples folder, answers `failed` with a message that starts `exists`. Rig never replaces
+     anything;
+  4. checks the free-disk floor on the destination's disk (`too-large`);
+  5. copies the files into a hidden folder in the destination, with mode 0644 and `com.apple.quarantine` on each, as
+     a browser does for a download, and has Rig's own scanner (My Samples, My Pads or patch packs) read it, which must
+     take in all of it (`invalid` otherwise);
+  6. for `samples`, checks that no instrument id is one My Samples already has, or one any importer installed since
+     (`failed`, `exists`);
+  7. moves the folder into place in one step, which fails rather than replace a folder that appeared meanwhile.
+
+  **A commit is atomic per item**: the item is installed whole or not at all. A refused item is not deleted: Rig moves
+  it to a quarantine folder of the plugin's, with the reason (details in [`permissions.md`](permissions.md#write)).
+  `rescanned` says whether Rig has already rescanned the library for this item. In Rig 2.0 it is always `false`: Rig
+  rescans once per `importer.import` call, after you answer it.
+
+  **Destinations:** `samples` and `patches` go to My Samples' first folder (`~/Music/Worship Rig/Samples`); `pads`
+  go to `~/Music/Worship Rig/Pads`.
+
+  **A commit installs only these files** (details in [`permissions.md`](permissions.md#write)):
+  - `samples`: `manifest.json` (Rig writes it from the required `manifest` argument, replacing any staged file of
+    that name) and the audio files it names, with the extensions My Samples scans: `.mp3 .wav .m4a .aac .caf .aif
+    .aiff .flac .ogg .oga .opus .webm`. Each must exist and be a conversion output or parse as its type. A file the
+    manifest doesn't name is refused. Every path the `manifest` names (a layer's folder, each file) must be a
+    staging path (§4.3) inside the item; anything else, such as `..`, an absolute path or another item's folder, makes
+    the commit `invalid`. The manifest's keys are limited too (permissions.md).
+  - `pads`: audio files with the extensions My Pads scans: `.mp3 .wav .m4a .ogg .flac .aiff .aif`; at most 4 folders
+    deep and 2000 files.
+  - `patches`: `songs/*.json`, each a song export (an object) or a list of 1–100 of them, ≤ 1 MiB; ≤ 200 files and
+    ≤ 8 MiB in all; and an optional `pack.json` (≤ 64 KiB, `{"mode"?: "auto" | "bank", "name"?}`, `name` display
+    text of 1–200 characters).
+
+  Anything else (another extension, an executable or script type, a symlink) makes the commit `invalid`.
+- **`out.abort {out}`** → `null`. Deletes the open item's staging.
+
+Rig calls you:
+
+- **`importer.scan {roots, cursor?, limit?}`** → `{items: [{key, name, out, bytes}], next?}`. `roots` are the granted
+  handles (at most 16). Rig asks for one page at a time: return at most `limit` items (1–100, default 50; Rig 2.0 asks
+  for 100) and, if there are more, a `next` cursor (1–256 printable ASCII characters, meaning whatever you like; Rig
+  passes it back as given and never interprets it); Rig calls again with `cursor: next` until a page has no `next`.
+  `key` is yours (1–64 printable ASCII characters, unique in this scan); `name` is display text of 1–128 characters;
+  `out` is `samples`, `pads` or `patches`; `bytes` is your estimate. Rig shows the list and the user ticks items. The
+  whole scan, all pages, may take at most **10 minutes**. With nothing picked, Rig doesn't call you: the scan is
+  refused first ("nothing picked").
+
+  **A whole scan is capped** (review R2-S1): at most **2000 items** in at most **40 pages**. A page past either cap
+  answers `too-large`, and the scan fails. A key that repeats across pages (or within one), or a page that has a
+  `next` but no items, is `invalid`, and the scan fails too. A call without `cursor` starts a new scan. The SDK makes
+  the same checks on your answers before it sends them, so you see these errors in testing.
+- **`importer.import {keys, out}`** → `{imported, failed}`. Import the ticked keys (at most 500 per call; Rig calls
+  again for more) into staging area `out`. Report `progress` as you go. One call may take an hour; then Rig sends
+  `importer.cancel`.
+
+  **Await your `out.commit` calls before you answer.** Rig rescans and reports the run's items when you answer, and
+  deletes `out`. A commit still in flight then still installs, but it lands late: Rig rescans for it separately and
+  reports it to the user on its own, as a late import, and it isn't in your answer's counts. The SDK's handler
+  answers when its promise settles, so `await` each commit inside it.
+- **`importer.cancel {}`** → `null`. Stop the running scan or import soon; it should answer `cancelled`. The SDK aborts
+  the `signal` your handler was given. An `importer.import` still unanswered 10 s after a cancel (the user's, the
+  run's abort, or the hour's timeout) is answered `cancelled` by Rig, and the plugin is stopped with reason `user`.
+
+**A run's budget.** One run (from `welcome` to stop) may write at most `quotaGB` bytes and **2000 files** to staging,
+and must leave Rig's free-disk floor (**25 GB**) free from the first write on. The file count includes each folder
+`out.mkdir` makes and each conversion. Past any of them, the call answers `too-large` and the run aborts: Rig sends
+`importer.cancel`, stops your conversions and empties staging, and every later `out.*` or `convert` call answers
+`too-large`. **Items already committed stay installed.**
+
+### 9.4 Integrations (draft, Rig 2.1)
+
+- **`rig.get {what}`** → the current value of a topic you may read.
+- **`rig.subscribe {topics}`** → `null`; from then on you get `state.<topic>` events.
+- **`rig.act {name, args?}`** → the action's result. `name` must be in your `actions` permission; `args` is an array.
+- **`net.ws.open {url}`** → `{sock}`. `url` is `ws://` or `wss://` to a host and port your `net` permission allows.
+  **`net.ws.send {sock, text}`**, **`net.ws.close {sock}`** → `null`. Incoming messages and closes arrive as events.
+- **`net.http {url, method?, headers?, body?}`** → `{status, headers, body}`. `method` is `GET` (default), `POST`,
+  `PUT` or `DELETE`.
+- Rig calls **`action.invoke {name, args?}`** when the user fires one of your `exports` from a pedal or MIDI Learn.
+
+## 10. Events
+
+### 10.1 Event index
+
+| Event | Data | When |
+|---|---|---|
+| `settings.changed` | the whole new settings object | The user saved new settings |
+| `system.sleep` | none | The Mac is going to sleep |
+| `system.wake` | none | The Mac woke; reconnect anything you hold open |
+| `stop.warning` | `{reason}` | Rig will stop the plugin soon if this goes on (e.g. `rate-limited`, `idle`) |
+| `net.ws.message` | `{sock, text}` | A WebSocket message arrived (integrations) |
+| `net.ws.closed` | `{sock}` | A WebSocket closed (integrations) |
+| `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
+
+`state.*` events are sent at once, coalesced to at most 20 a second per topic.
+
+Rig 2.0 sends `settings.changed` only: `system.sleep`, `system.wake` and `stop.warning` are in 1.0 but not sent yet,
+and the rest belong to integrations (2.1).
+
+The schema's event-name enum is **1.0's set**. Later minors add events; a plugin (and the SDK) ignores names it
+doesn't know rather than validating them.
+
+## 11. Errors
+
+A failed call's result carries `error: {code, message}`. `message` is for people; branch on `code`.
+
+### 11.1 Error codes
+
+| Code | Meaning |
+|---|---|
+| `invalid` | The message or its arguments are malformed |
+| `locked` | Rig is locked and this isn't allowed under the lock |
+| `mac-only` | Only the person at the Mac can do this |
+| `rate-limited` | Over a rate limit (§12) |
+| `too-large` | Over a size limit: a message, a chunk, storage, `quotaGB`, the disk floor, the file count |
+| `failed` | It went wrong for another reason; see `message`. A commit refused because something of that name is already there says so with a `message` that starts `exists` |
+| `no-permission` | The manifest doesn't ask for this, or the user revoked it |
+| `unknown-method` | No such method, or not for this kind |
+| `scope` | A handle or path outside what was granted or staged: a path where a handle goes, a handle that is gone, a staging path that isn't one, another call's `out`, an unknown or foreign cursor |
+| `busy` | Already doing something that can't overlap, or too many waiting (256 calls, 8 writes, 16 conversions) |
+| `cancelled` | Cancelled (by `importer.cancel`, `convert.cancel`, or the caller) |
+| `timeout` | Took too long |
+| `api-version` | The other side speaks a different API version |
+| `stopped` | The plugin is stopping: Rig has sent `stop`, so the call won't run (`storage.get`/`storage.set` still do, §6) |
+
+This is **1.0's set**: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
+`RigError` whose `code` is one of these (an unknown code becomes `failed`).
+
+## 12. Rate limits
+
+| What | Limit |
+|---|---|
+| All messages from one plugin | 100 a second, burst 200 |
+| A message | 64 KiB (an `out.write` call: plus one chunk) |
+| Calls waiting for an answer | 256 per plugin (`busy` past it) |
+| `progress` | 10 a second; extra ones are dropped without an answer |
+| `log` | 20 a second, burst 20; `text` ≤ 2048 characters |
+| `status` | `text` ≤ 80 characters |
+| `ui.notify` | 1 per 10 s (burst 1) |
+| `storage` | 10 a second, burst 20; 256 KB in all |
+| `fs` (importers) | 1 MiB `out.write` chunks, 8 waiting; `fs.open` streams: 4 running and 4 waiting, 8 across plugins, 40 new a second (burst 80), 16 MiB a response (§9.3) |
+| `convert` (importers) | 2 running and 16 waiting a run, 120 s each |
+| An importer run | `quotaGB` bytes, 2000 files (folders and conversions count), the 25 GB free-disk floor, a 10-minute scan, an hour per `importer.import` call, 600 s idle |
+| `rig.act` (integrations) | 10 a second; PANIC its own 5 a second; heavy library operations 2 a second, burst 4 |
+| `rig.get` (integrations) | 2 a second |
+| `net.ws` (integrations) | 4 sockets, 50 messages a second; each message must fit in a 64 KiB message |
+| `net.http` (integrations) | 1 a second, 30 a minute, 15 s each |
+| Your page's own requests (`rig-plugin://`) | the first request for each file, and for `/`, free; others 20 a second, burst 100; 2 file reads at once (§12.1) |
+
+Anything over a limit answers `rate-limited` (or `too-large` for sizes).
+
+**How a rate is measured: a token bucket.** Each "N a second, burst B" limit is a bucket of capacity B that starts
+full and refills continuously at N tokens a second, never above B. A message (or call) takes one token; with less
+than one token left it is over the limit. In code (`TokenBucket` in the SDK):
+
+```js
+refill: tokens = min(B, tokens + elapsedSeconds * N)
+take:   refill(); if (tokens < 1) over the limit; else tokens -= 1
+wait:   refill(); tokens >= 1 ? 0 : ceil((1 - tokens) / N seconds)
+```
+
+A limit written without a burst ("10 a second") has a burst equal to its rate. `ui.notify` is a bucket of 1 refilled
+at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also count toward the first row.
+
+**What the SDK does** (so a plugin using it never hits Rig's buckets):
+
+- It paces **all** messages through its own bucket of 90 a second, burst 180, 10 % under Rig's, so delivery jitter
+  can't tip it over. It queues rather than drops; `result`, `pong` and `bye` go to the front of the queue. Sizes are
+  checked before queueing (`too-large` at once).
+- The queue holds at most 1000 messages and 32 MiB of text. Past either, `call()` rejects with `busy` and a status or
+  log line is dropped; `result`, `pong` and `bye` are never refused. A call's timeout counts from the call, queueing
+  included, and a call that times out or is cancelled while still queued is taken out of the queue and never sent
+  (so a retried `out.write {append: true}` can't land twice). On `stop`, everything queued except answers is dropped.
+- `log`: a 20 a second, burst 20 bucket; extra lines are dropped and counted in `droppedLogs`.
+- `ui.notify`: a bucket of 1 refilled at 0.1 a second; a second toast within 10 s is refused locally with
+  `rate-limited`, without a message.
+- `progress`: coalesced to at most 10 a second, merging items by `key`; an item's fields other than `key`, `name`,
+  `state`, `done` and `total` are dropped.
+- `storage.get` and `storage.set`: a bucket of 9 a second, burst 18 (Rig's is 10, burst 20). A call past it isn't
+  refused: it waits its turn, in call order, and is sent when the bucket allows (still while stopping, so an `onStop`
+  handler can save many keys). Its timeout starts when it is sent.
+- `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
+  `rate-limited`. (PL7 decides.)
+
+### 12.1 Your page's own requests
+
+The page fetches and imports its files from its own origin, `rig-plugin://<id>/`. Rig limits these requests per
+plugin page:
+
+- **First loads are free.** The first request for each file in your package's file list (`SIGNATURE.json` `files`, or
+  the list Rig makes at install for an unsigned plugin), and the first request for the page itself (`/`), take no
+  token. So a module graph can load every file once, all at the same time, however many modules it has.
+- **Everything else takes a token** from a bucket of **20 a second, burst 100**: a second request for the same file,
+  a request the page's cache answers, a path that isn't in the list, another method than `GET`, or another host.
+- **At most 2 file reads run at once.** Up to (number of listed files + 100) more wait their turn; past that, a
+  request is refused like one over the bucket.
+- **Over the bucket**, Rig answers **HTTP 503**. Each 503 counts as a rate-limited event: 100 of them in a minute and
+  the plugin is suspended for the session (the table below).
+
+So: load each module once, and don't poll your own files. An entry that imports hundreds of modules is fine; fetching
+the same files again in a loop is not. Keep data you need again in memory, or in `storage`.
+
+Rig also watches for misbehaviour:
+
+| What happens | What Rig does |
+|---|---|
+| Over 64 KiB, bad JSON, an unknown or wrong-direction `t`, a repeated call id, or a `result` for an unknown or answered id | Refused (`invalid`); 20 in a minute and the plugin is stopped |
+| A call it has no permission for | `no-permission`, logged; 20 in a minute and it is stopped (it is probing) |
+| Over a rate limit (including an HTTP 503 for the page's own requests, §12.1) | `rate-limited`; 100 in a minute and it is suspended for the session, with a notice |
+
+## 13. Permissions
+
+At install, Rig shows the permissions you declare in plain words and **grants nothing more**. All checks run in Rig,
+never in your page. Details and the install-sheet wording are in [`permissions.md`](permissions.md).
+
+- **An approval is for exactly what the sheet showed.** An update that asks for nothing new installs quietly, and the
+  approval shrinks to what it now asks for, so a later version asking again for something dropped shows the sheet.
+  An update that asks for more shows a sheet of only the new permissions. An update that changes `kind` shows the
+  full sheet.
+- **Disable** stops the plugin and keeps its approval; **Remove** drops it. There is no way to take back one
+  permission alone in 1.0. A `read` pick can be forgotten on its own (§9.3).
+
+| Permission | Kind | Form |
+|---|---|---|
+| `read` | importer | `[{pick: "file" \| "folder", label, types: [".ext", …]}]`: what the user is asked to pick |
+| `write` | importer | any of `"samples"`, `"pads"`, `"patches"` |
+| `convert` | importer | `true` |
+| `quotaGB` | importer | a number, more than 0 and at most 60 (default 2): bytes per run |
+| `read` | integration | topics: `song`, `setlist`, `snapshot`, `transport`, `lock`, `library.index`, `library.charts` |
+| `actions` | integration | names from the grantable list in [`permissions.md`](permissions.md#actions) (24 names) |
+| `net` | integration | `[{proto, host, port, scope: "lan" \| "internet"}]` |
+| `exports` | integration | `[{name, label}]`: actions the user can bind to a pedal or MIDI Learn |
+| `notify` | importer, integration | `true`: toasts through `ui.notify` |
+
+**Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
+anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
+or the Mac's own addresses over `net`; Rig's own window or data; paths outside a granted handle; remote pairing,
+tokens and trust.
+
+- **Source stamping.** Everything Rig does for a plugin is marked `by: "plugin:<id>"`, taken from the view the message
+  arrived on. A plugin can't claim another source or tier (§8.1).
+- **Perform Lock** (integrations, 2.1). Under the lock, a plugin's declared `actions` keep working, as does Pause all;
+  anything else the lock blocks answers `locked`.
+
+## 14. Versioning
+
+- `api` is `MAJOR.MINOR`. A Rig supports one major and every minor up to its own. A plugin that needs a newer minor
+  is refused at install ("Needs Worship Rig x.y").
+- Additions (a method, an optional field, an event, an error code) bump the minor. Removals and changes bump the
+  major, and Rig keeps the old major working for about a year.
+- `rig.info` lists the methods the host has, so you can check before you call something new.
+- Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
+  error enums are 1.0's set; don't enforce them on what you receive.
+
+## 15. The developer switch
+
+In Rig 2.0 every plugin runs behind a hidden **developer switch**:
+
+```sh
+defaults write com.ryanmye.worshiprig.native RigPluginDeveloper -bool true    # then relaunch Rig
+```
+
+With it on, Rig shows Settings › Plugins, **Install from folder…**, an **Unsigned** badge, **Reload** and the Web
+Inspector for plugin views. It is for people writing or testing plugins.
+
+- An unsigned plugin gets **the same sandbox, permission sheet and limits** as a signed one. The sheet adds "Not
+  signed: nobody has reviewed this plugin."
+- Switching it off stops every plugin and loads none, and keeps them on disk. Each plugin's Enabled setting is kept
+  across an off and on.
+- `defaults write com.ryanmye.worshiprig.native RigPluginsOff -bool true`, or holding ⌥ at launch, starts no plugin
+  by itself.
+- **From Rig 2.1** Settings › Plugins shows for everyone. Its **Available** list installs plugins from the signed
+  catalogue (§19), and only those a pinned key signed (§16). **Install from folder…** (unsigned) stays behind the
+  developer switch.
+
+## 16. Signing (from Rig 2.1)
+
+Signed plugins carry `SIGNATURE.json` beside the manifest. It is outside the manifest because the manifest is one of
+the signed files:
+
+```json
+{ "alg": "ed25519", "keyId": "rig-2026-a", "files": { "manifest.json": "<sha256 hex>", "main.js": "<sha256 hex>" },
+  "sig": "<base64 Ed25519 signature over the canonical JSON of {id, version, files}>" }
+```
+
+- `alg` is always `"ed25519"`. `keyId` names the key that signed it.
+- `files` lists every file of the plugin except `SIGNATURE.json` itself, with its SHA-256 in lowercase hex. Rig
+  refuses a plugin with unlisted files (dot files included), and checks each file's hash again every time it serves
+  it. In 2.0, unsigned, Rig serves only the files it found at install (§3), which follow the same name rules.
+- `sig` is the Ed25519 signature (64 bytes, standard base64 with padding) over the UTF-8 bytes of the canonical JSON
+  of `{"id": …, "version": …, "files": {…}}`, with `id` and `version` exactly as `manifest.json` gives them.
+- **Canonical JSON:** object keys sorted at every level by UTF-16 code unit (for the ASCII keys these formats hold,
+  plain byte order), no whitespace, arrays in their order, then UTF-8. Strings are written as JavaScript's
+  `JSON.stringify` writes them: `"` and `\` escaped, `\b \f \n \r \t` for those controls, `\u00xx` (lowercase hex)
+  for the other characters below U+0020, everything else as is: `/` is not escaped, and neither is non-ASCII text.
+  Numbers are integers only. `test/vectors/` has cases to test another implementation against.
+- **Keys.** Rig pins two Ed25519 public keys (raw 32 bytes, base64):
+
+  | keyId | public key | use |
+  | --- | --- | --- |
+  | `rig-2026-a` | `x9wp6s0lHl/J1zwWHTNXeSqA3TgPe0kUqlxhe27xA0I=` | signs |
+  | `rig-2026-b` | `p58rGfwuQ66QXeuowsLkQCEdBRIaQNdcYkEHfP9DPJQ=` | offline spare |
+
+  A plugin signed by any other key does not install from the catalogue. Changing the pinned set takes a Rig
+  release.
+- **Who signs.** The project owner signs releases locally, with `rigp sign <dir> --key <private.pem>`; the private keys
+  are never in a repository or a CI secret. `rigp sign` refuses a key whose public half isn't the pinned key it names,
+  and refuses dot files, symlinks and the names §3 refuses. `rigp verify` checks every hash and the signature against
+  the pinned keys, for a folder or a zip.
+- A plugin zip holds the plugin's files at its root, `SIGNATURE.json` included (`rigp pack` on a signed folder).
+
+## 17. Names and "official"
+
+- Your plugin may say it is **"for Worship Rig"**. It may not use the Worship Rig name otherwise, or claim to be
+  official, endorsed or reviewed.
+- Use your own reverse-DNS `id`. `com.ryanmye.*` is reserved for Ryan's plugins. Rig 2.0 doesn't enforce this (only
+  the developer switch runs plugins, and `rigp validate` warns); from 2.1, a `com.ryanmye.*` plugin installs only if
+  Ryan's key signed it.
+- **Official** means: the source is public in its own repository, it passed review, Ryan's key signed it, and the
+  catalogue (§19) lists it.
+  Official plugins extract no protected or paid content, and send no data off the local network unless they declare
+  it and the review accepts it.
+- You may license your plugin however you like. The SDK, schemas and this spec are MIT.
+
+## 18. Tools
+
+- **SDK:** `sdk/js/rig-plugin.js`, one ES module with no dependencies. `createPlugin({id, version})`, then
+  `handle()`, `on()`, `onStop()`, then `await start()`; `call()`, `status()`, `progress()`, `log()`, `settings`,
+  `storage`; `cleanText()` and `TokenBucket` are exported too. Before sending it checks each message's UTF-8 size
+  (`too-large`), refuses calls before `welcome` (`invalid`) and host → plugin methods (`unknown-method`), and paces as
+  §12 describes. It ignores host calls with a bad or repeated id and results it isn't waiting for. One page holds one
+  plugin: a second `webkitChannel()` throws `busy`, and `window.__rigPlugin` can't be overwritten.
+- **`rigp`** (Node 22, no dependencies): `node tools/rigp.mjs validate <dir>` checks the manifest against the schema,
+  the rules a schema can't hold (unique keys, defaults in range, `$setting:` references, the 16 KiB settings cap,
+  `net` hosts against their scope), and the files (names per §3; `__MACOSX` and case clashes refused, dot files
+  warned about). `pack <dir>` writes a deterministic zip (stored, dated 1980, mode 0644, sorted), prints its SHA-256
+  and size, and leaves dot files out, as a folder install skips them. `verify <dir | zip>` checks `SIGNATURE.json`'s
+  hashes and signature and refuses any unlisted file, dot files included (§16). `sign`, `catalogue` and `keygen`
+  are for releases (§16, §19); `README.md` has the commands.
+- The SDK also keeps to Rig's limits where breaking them would cost the plugin: it paces `storage` under Rig's bucket
+  and sends only the five `progress` item fields Rig accepts (§12).
+
+## 19. The catalogue (from Rig 2.1)
+
+Rig's **Available** list comes from one signed file, `https://ryanmye.github.io/worship-rig/plugins/index.json`,
+fetched by the daily update check:
+
+```json
+{ "seq": 7, "generated": "2026-12-19T12:00:00.000Z", "keyId": "rig-2026-a",
+  "plugins": [
+    { "id": "com.ryanmye.setflow", "name": "SetFlow", "version": "1.0.0", "minRig": "2.1.0",
+      "description": "…", "kind": "integration",
+      "zip": { "url": "https://github.com/ryanmye/worship-rig-setflow/releases/download/v1.0.0/com.ryanmye.setflow-1.0.0.zip",
+               "sha256": "<hex>", "size": 41234 },
+      "permissionsSummary": ["Sees the current song, …"] } ],
+  "revoked": [ { "id": "com.example.bad", "versions": ["1.0.0"] } ],
+  "sig": "<base64 Ed25519 over the canonical JSON of this object without sig>" }
+```
+
+- `sig` covers the canonical JSON (§16) of the whole object with `sig` removed, unknown fields included. `keyId` is a
+  pinned key.
+- `seq` only goes up. Rig keeps the highest `seq` it has accepted and ignores a catalogue with a lower one, so an old
+  signed file can't be replayed to hide a revocation.
+- `generated` is an ISO 8601 UTC time. `plugins` holds one entry per id, sorted by id: the newest version.
+  `permissionsSummary` (optional) is a few short lines for the list; Rig still shows the full permission sheet (§13)
+  before it enables anything.
+- `zip.url` is an HTTPS download, a release asset of the plugin's own repository, named `<id>-<version>.zip`. Rig
+  checks `size` and `sha256` before it opens the zip, then checks `SIGNATURE.json` as for any signed plugin.
+- `revoked` lists versions Rig must not install, and stops and disables when installed (`stop.reason` `revoked`). A
+  revoked version is never in `plugins`.
+- The tools: `rigp catalogue add --index <index.json> --key <pem> --zip <zip> --url <url>` adds or updates an entry
+  from a signed zip (and refuses a downgrade, changed bytes under the same version, or a revoked version);
+  `rigp catalogue revoke … --id <id> --version <v>` adds a revocation; `rigp catalogue sign` re-signs. Each bumps
+  `seq` by one, sets `generated` and signs. `rigp catalogue verify <index.json>` checks one.
