@@ -16,6 +16,7 @@
 #                  would do, and change nothing: no gh, no git, nothing written to the checkout
 #   --trust id=key a test key, with --dry-run only (Rig trusts only its pinned keys)
 #   --keep         keep the staging folder
+#   --yes          skip the y/N question (for running without a terminal; the plan is still printed)
 #
 # A real run prints the plan and asks y/N before the first gh or git write.
 
@@ -24,6 +25,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RIGP="$HERE/rigp.mjs"
 DRY=0
+YES=0
 KEEP=0
 REPO=""
 KEY_ID="rig-2026-a"
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --keep) KEEP=1 ;;
+    --yes) YES=1 ;;
     --repo) [ $# -ge 2 ] || usage; REPO="$2"; shift ;;
     --key-id) [ $# -ge 2 ] || usage; KEY_ID="$2"; shift ;;
     --trust) [ $# -ge 2 ] || usage; TRUST+=(--trust "$2"); shift ;;
@@ -148,8 +151,10 @@ if [ $DRY -eq 1 ]; then
 fi
 
 if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then die "$REPO already has a release $TAG"; fi
-printf '\nRun steps 1-3? [y/N] '
-read -r answer < /dev/tty || answer=""
+if [ $YES -eq 1 ]; then answer=y; echo; echo "--yes: running steps 1-3"; else
+  printf '\nRun steps 1-3? [y/N] '
+  read -r answer < /dev/tty || answer=""
+fi
 case "$answer" in y|Y|yes|YES) ;; *) echo "stopped; nothing published"; exit 1 ;; esac
 
 gh release create "$TAG" --repo "$REPO" --target "$SHA" --title "$NAME $VERSION" --notes "$NOTES" \

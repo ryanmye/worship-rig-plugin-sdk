@@ -105,3 +105,12 @@ test('refusals: --trust outside a dry run, a key that is not the pinned one, bad
   assert.match(run(['--dry-run', f.checkout, f.pem, f.checkout]).stderr, /no manifest\.json/);
   assert.match(run(['--dry-run', join(f.repo, 'plugin'), f.pem, f.repo]).stderr, /no docs\/site/);
 });
+
+test('--yes is accepted (it skips only the y/N question; a dry run still publishes nothing)', () => {
+  const f = fixture();
+  const r = run(['--dry-run', '--yes', '--key-id', 'test-rel', '--trust', f.trust, join(f.repo, 'plugin'), f.pem,
+    f.checkout]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /dry run: nothing published/);
+  assert.equal(existsSync(join(f.checkout, 'docs', 'site', 'plugins')), false, 'the checkout is untouched');
+});
