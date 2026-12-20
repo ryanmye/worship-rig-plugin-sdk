@@ -706,7 +706,8 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
-or the Mac's own addresses over `net`; Rig's own window or data; paths outside a granted handle; remote pairing,
+or the Mac's own addresses over `net`, except a `lan` entry's declared port that isn't Rig's own (Rig 2.1;
+[`permissions.md`](permissions.md#net)); Rig's own window or data; paths outside a granted handle; remote pairing,
 tokens and trust.
 
 - **Source stamping.** Everything Rig does for a plugin is marked `by: "plugin:<id>"`, taken from the view the message

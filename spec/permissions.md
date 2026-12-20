@@ -183,10 +183,16 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 - All traffic goes through Rig's broker (no cookies; a redirect to another host is refused). A `lan` address must be
   private (10/8, 172.16/12, 192.168/16), link-local (169.254/16, fe80::/10) or ULA (fc00::/7), and is checked again
   after DNS. An `internet` address must be none of those.
-- **Never a target, under either scope:** loopback (`localhost`, 127/8, `::1`), the unspecified address (`0.0.0.0`,
-  `::`), IPv4-mapped IPv6 forms (`::ffff:…`), and **any address of the Mac itself**. Rig checks the resolved address
-  against the Mac's own interfaces on every connect, so a plugin can't reach Rig's own phone-remote server. `rigp
-  validate` refuses a literal host that breaks these rules; a `$setting:` host is checked when it is used.
+- **Never a target, under either scope:** the unspecified address (`0.0.0.0`, `::`) and IPv4-mapped IPv6 forms
+  (`::ffff:…`). `rigp validate` refuses a literal host that breaks these rules, and a literal loopback host
+  (`localhost`, 127/8, `::1`); a `$setting:` host is checked when it is used.
+- **This Mac (Rig 2.1).** Loopback (127/8, `::1`) and any address of the Mac itself are reachable only through a
+  `lan` entry, and only on the port that entry declares (the number in the manifest; never a setting). Rig's own
+  ports are refused even when declared: 8437–8459 (its phone remote and page servers) and any port Rig is listening
+  on at that moment. Rig checks the resolved addresses against the Mac's own interfaces on every connect, so a
+  companion app on the same Mac works (SetFlow on port 5280) and Rig's own servers stay out of reach. Anything else
+  to this Mac is refused: "the host is this Mac (never a target)". Let the user type `127.0.0.1` (or the Mac's LAN
+  address) in a `lan-host` setting; a `localhost` setting value is refused. Rig 2.0 refused this Mac always.
 - Methods: `net.ws.open`, `net.ws.send`, `net.ws.close`, `net.http`.
 
 ### `exports`
@@ -227,6 +233,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `actions` | Control Rig: *what it does*, one line per action (for example “Control Rig: Cue a song”) |
 | `net` | Connect to *host*, port *N*, on your local network (or: on the internet) |
 | `net`, a `$setting:` host | Connect to the address in its “*Label*” setting (by default *host*), port *N*, … ; with no default: (none until you type one) |
+| `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
 | `exports` | Add “*label*” to MIDI Learn and pedals |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | none | Nothing: it asks for no permissions. |
@@ -241,7 +248,8 @@ No permission exists for these, so no plugin can have them:
 - editing the library, songs, setlists or settings (no library edits in API 1.0; a reviewed `library.import` may come
   later, with a dry run the user confirms), including the remote actions that do so (see `actions` above);
 - installing anything executable, or any file a commit's kind doesn't list (see `write` above);
-- reaching loopback or the Mac's own addresses over `net`;
+- reaching loopback or the Mac's own addresses over `net`, except on a `lan` entry's declared port that isn't one of
+  Rig's own (see `net`);
 - anything only the person at the Mac may do (Mac-only helpers, the Mac's own settings, importing a library backup);
 - listening sockets, or starting processes;
 - Rig's main window, its page or its stored data;
