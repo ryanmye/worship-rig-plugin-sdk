@@ -230,6 +230,7 @@
                   "ui.notify",
                   "panel.set",
                   "panel.update",
+                  "settings.set",
                   "fs.list",
                   "fs.stat",
                   "fs.open",
@@ -548,6 +549,7 @@
             "ui.notify",
             "panel.set",
             "panel.update",
+            "settings.set",
             "fs.list",
             "fs.stat",
             "fs.open",
@@ -726,6 +728,28 @@
             "properties": {
               "args": {
                 "$ref": "#/$defs/args.panel.update"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "settings.set"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "required": [
+              "args"
+            ],
+            "properties": {
+              "args": {
+                "$ref": "#/$defs/args.settings.set"
               }
             }
           }
@@ -1630,6 +1654,32 @@
             "valueText": {
               "type": "string"
             }
+          }
+        }
+      }
+    },
+    "args.settings.set": {
+      "description": "API 1.1 (Rig 2.2, needs the panel permission): new values for some of the plugin's own settings, keyed by the manifest's setting keys (api.md §9.6). Rig checks each value against its field like the Settings form (null clears a field that isn't required), and refuses a key the manifest doesn't declare, a lan-host or secret field and a field a net entry names; all or nothing.",
+      "type": "object",
+      "required": [
+        "values"
+      ],
+      "properties": {
+        "values": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "object"
+            ]
           }
         }
       }

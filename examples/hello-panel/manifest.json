@@ -13,5 +13,10 @@
     "panel": true
   },
   "panel": { "title": "Hello" },
+  "settings": [
+    { "key": "mood", "type": "choice", "label": "Mood", "default": "calm",
+      "choices": [{ "value": "calm", "label": "Calm" }, { "value": "bright", "label": "Bright" },
+        { "value": "deep", "label": "Deep" }] }
+  ],
   "integration": {}
 }

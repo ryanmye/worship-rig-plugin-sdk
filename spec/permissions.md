@@ -229,8 +229,12 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   them with its own components and sends the user's input back as `panel.input` (api.md §9.6). A plugin never draws
   in Rig's window, can't open overlays or popovers, and can't cover PANIC. The tab names the plugin, so the panel
   can't pass for Rig's own.
-- Rates: `panel.set` 2 a second, burst 4; `panel.update` 20 a second, burst 40. Under Perform Lock, panel controls
-  need the same hold as Rig's other sidebar controls.
+- Also lets the plugin write its own settings with `settings.set` (api.md §9.6), so the panel and the Settings ›
+  Plugins form show the same values. Only keys the manifest declares, each checked like the Settings form checks it.
+  Never a field a `net` entry names or a `lan-host` field (that would move the plugin's network grant), and never a
+  `secret` field (a secret is typed by the user, in Settings).
+- Rates: `panel.set` 2 a second, burst 4; `panel.update` 20 a second, burst 40; `settings.set` 4 a second, burst 8.
+  Under Perform Lock, panel controls need the same hold as Rig's other sidebar controls.
 
 ## The permission sheet
 

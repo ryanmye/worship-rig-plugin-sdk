@@ -182,6 +182,8 @@ characters or combining marks.
   lines ignored, spaces around the name and value trimmed); a value that reads as a number is stored as a number,
   anything else as a string. A `number` with `off: true` has an Off switch, which stores `null`.
 - When the user changes settings while you run, you get the event `settings.changed` with the whole new object.
+- With the `panel` permission (API 1.1), a plugin may write its own settings too, with `settings.set` (§9.6), except
+  `lan-host` and `secret` fields and a field a `net` entry names. You get `settings.changed` the same way.
 
 ### 5.3 settingsVersion migration
 
@@ -360,6 +362,7 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `ui.notify` | plugin → host | all | `notify` |
 | `panel.set` | plugin → host | importer, integration | `panel` (API 1.1) |
 | `panel.update` | plugin → host | importer, integration | `panel` (API 1.1) |
+| `settings.set` | plugin → host | importer, integration | `panel` (API 1.1) |
 | `fs.list` | plugin → host | importer | `read` |
 | `fs.stat` | plugin → host | importer | `read` |
 | `fs.open` | plugin → host | importer | `read` |
@@ -572,6 +575,15 @@ the plugin's state: Rig keeps item values only to redraw them, and the plugin is
   `id`, or no `panel.set` yet in this run, is `invalid`.
 - Both are all or nothing: one bad item refuses the whole call and the panel stays as it was. Errors: `invalid`,
   `too-large` (over 48 items), `rate-limited` (§12), `no-permission`, `stopped` (the plugin is being stopped).
+- **`settings.set {values}`** → `null`. Writes some of the plugin's own settings (§5), so a panel's toggles and
+  choices and the Settings › Plugins form stay one source of truth. Needs the `panel` permission (else
+  `no-permission`). `values` is `{key: value, …}` with 1–32 keys, each one the manifest declares in `settings`; each
+  value is checked against its field's type, choices and min / max exactly as the Settings form checks it, and `null`
+  clears a field that isn't required. An unknown key or a bad value is `invalid`, and nothing is stored (all or
+  nothing). Never writable, refused with `invalid` and a message saying why: a field a `net` entry names
+  (`$setting:<key>`) or a `lan-host` field (it would move the plugin's network grant), and a `secret` field (a secret
+  is typed by the user, in Settings). Rig stores the values, redraws the Settings form if it's open, then sends the
+  usual `settings.changed` (§10) with the whole new object.
 
 **Items.** Every item is `{type, id?, …}`. `id` is 1–32 characters of `a-z`, `0-9`, `_` and `-`, unique in the whole
 panel (rows included). It is required on an item that sends input and optional on the others (give one to
@@ -686,6 +698,7 @@ This is **1.0's set**: later minors may add codes, so treat one you don't know a
 | `storage` | 10 a second, burst 20; 256 KB in all |
 | `panel.set` (API 1.1) | 2 a second, burst 4; at most 48 items (§9.6) |
 | `panel.update` (API 1.1) | 20 a second, burst 40 |
+| `settings.set` (API 1.1) | 4 a second, burst 8 |
 | `fs` (importers) | 1 MiB `out.write` chunks, 8 waiting; `fs.open` streams: 4 running and 4 waiting, 8 across plugins, 40 new a second (burst 80), 16 MiB a response (§9.3) |
 | `convert` (importers) | 2 running and 16 waiting a run, 120 s each |
 | An importer run | `quotaGB` bytes, 2000 files (folders and conversions count), the 25 GB free-disk floor, a 10-minute scan, an hour per `importer.import` call, 600 s idle |
@@ -727,9 +740,11 @@ at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also 
 - `storage.get` and `storage.set`: a bucket of 9 a second, burst 18 (Rig's is 10, burst 20). A call past it isn't
   refused: it waits its turn, in call order, and is sent when the bucket allows (still while stopping, so an `onStop`
   handler can save many keys). Its timeout starts when it is sent.
-- `panel.set` and `panel.update` (API 1.1): buckets of 1.8 a second, burst 3, and 18 a second, burst 36 (Rig's are
-  2, burst 4, and 20, burst 40). A call past one waits its turn the same way; `rig.panel` also checks the items
-  before sending (§9.6), so a mistake fails at once, without a message.
+- `panel.set`, `panel.update` and `settings.set` (API 1.1): buckets of 1.8 a second, burst 3; 18 a second, burst 36;
+  and 3.6 a second, burst 7 (Rig's are 2, burst 4; 20, burst 40; 4, burst 8). A call past one waits its turn the same
+  way. `rig.panel` also checks the items before sending (§9.6), and `rig.setSettings` the shape of `values`, so a
+  mistake fails at once, without a message. (The SDK can't check values against their fields: it doesn't see the
+  manifest. Rig does.)
 - `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
   `rate-limited`. (PL7 decides.)
 

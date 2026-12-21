@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { compile } from '../tools/schema-lite.mjs';
 import { validate, checkManifest, summarizePermissions } from '../tools/rigp.mjs';
 import { createPlugin, RigError, PANEL_LIMITS, PANEL_TYPES, validatePanelItems, validatePanelUpdate, METHODS,
-  EVENTS } from '../sdk/js/rig-plugin.js';
+  EVENTS, validateSettingsValues } from '../sdk/js/rig-plugin.js';
 import { setup, panelItems, statusLine, snapLevel, MOODS } from '../examples/hello-panel/main.js';
 import { FakeHost, tick } from './lib/fake-host.mjs';
 import { MANIFESTS, PANEL_ITEMS } from './lib/fixtures.mjs';
@@ -506,30 +506,136 @@ test('hello-panel ships an exact copy of the SDK, validates, and its panel passe
   assert.equal(statusLine({ mood: 'calm', on: false, level: 20 }), 'Calm, off');
 });
 
-test('hello-panel: shows its panel and answers input with panel.update', async () => {
-  const { host, calls } = panelHost();
+/** A host that also answers settings.set the way Rig does: it stores, answers, then sends settings.changed. */
+function settingsHost({ welcome = {}, refuse = null } = {}) {
+  const ref = {};
+  const stored = { mood: 'calm', ...welcome };
+  const made = panelHost({
+    'settings.set': (a) => {
+      ref.calls.push(['settings', a]);
+      if (refuse) throw Object.assign(new Error(refuse), { code: 'invalid' });
+      Object.assign(stored, a.values);
+      setTimeout(() => ref.host.send({ t: 'event', name: 'settings.changed', data: { ...stored } }), 1);
+      return null;
+    },
+  });
+  made.host.autoWelcome = { ...made.host.autoWelcome, settings: { ...stored } };
+  ref.host = made.host;
+  ref.calls = made.calls;
+  return { ...made, stored };
+}
+
+test('hello-panel: shows its panel with the stored mood and answers input with panel.update', async () => {
+  const { host, calls, stored } = settingsHost({ welcome: { mood: 'deep' } });
   const rig = setup(plugin(host));
   await rig.start();
   await rig.showPanel();
-  assert.deepEqual(calls[0][1].items, panelItems({ mood: 'calm', on: false, level: 40 }));
+  assert.deepEqual(calls[0][1].items, panelItems({ mood: 'deep', on: false, level: 40 }));
   const input = async (data, n) => {
     const before = calls.length;
     host.send({ t: 'event', name: 'panel.input', data });
     for (let i = 0; i < 100 && calls.length < before + n; i++) await tick(2);
-    return calls.slice(before).map((c) => c[1]);
+    await tick(10); // anything more would show here
+    return calls.slice(before).map((c) => (c[0] === 'settings' ? ['settings', c[1]] : c[1]));
   };
-  assert.deepEqual(await input({ id: 'mood', value: 'bright' }, 2), [
+  // the mood is written as a setting first; the settings.changed Rig sends back changes nothing more
+  assert.deepEqual(await input({ id: 'mood', value: 'bright' }, 3), [['settings', { values: { mood: 'bright' } }],
     { id: 'mood', props: { value: 'bright' } }, { id: 'status', props: { text: 'Bright, off' } }]);
+  assert.equal(stored.mood, 'bright');
+  assert.equal(rig.settings.mood, 'bright');
   assert.deepEqual(await input({ id: 'on', value: true }, 3), [
     { id: 'on', props: { value: true } }, { id: 'level', props: { disabled: false } },
     { id: 'status', props: { text: 'Bright, level 40 %' } }]);
   // a slider value between steps is corrected
   assert.deepEqual(await input({ id: 'level', value: 62.4 }, 2), [
     { id: 'level', props: { value: 60, valueText: '60 %' } }, { id: 'status', props: { text: 'Bright, level 60 %' } }]);
-  // an option that isn't one is put back
+  // an option that isn't one is put back, and no setting is written
   assert.deepEqual(await input({ id: 'mood', value: 'loud' }, 2), [
     { id: 'mood', props: { value: 'bright' } }, { id: 'status', props: { text: 'Bright, level 60 %' } }]);
-  assert.deepEqual(rig.panelState, { mood: 'bright', on: true, level: 60 });
+  // the user picks another mood in Settings › Plugins: the panel follows
+  const before = calls.length;
+  host.send({ t: 'event', name: 'settings.changed', data: { mood: 'calm' } });
+  for (let i = 0; i < 100 && calls.length < before + 2; i++) await tick(2);
+  assert.deepEqual(calls.slice(before).map((c) => c[1]), [{ id: 'mood', props: { value: 'calm' } },
+    { id: 'status', props: { text: 'Calm, level 60 %' } }]);
+  assert.deepEqual(rig.panelState, { mood: 'calm', on: true, level: 60 });
   assert.deepEqual(rig.panel.items, panelItems(rig.panelState));
+  assert.deepEqual(host.invalid, []);
+});
+
+test('hello-panel: a refused mood setting puts the panel back', async () => {
+  const { host, calls } = settingsHost({ refuse: 'mood: not one of the choices' });
+  const rig = setup(plugin(host));
+  await rig.start();
+  await rig.showPanel();
+  host.send({ t: 'event', name: 'panel.input', data: { id: 'mood', value: 'deep' } });
+  for (let i = 0; i < 100 && calls.length < 4; i++) await tick(2);
+  assert.deepEqual(calls.slice(1).map((c) => c[1]), [{ values: { mood: 'deep' } },
+    { id: 'mood', props: { value: 'calm' } }, { id: 'status', props: { text: 'Calm, off' } }]);
+  assert.equal(rig.panelState.mood, 'calm');
+  const log = await host.next((m) => m.t === 'log');
+  assert.match(log.text, /settings: mood: not one of the choices/);
+});
+
+// ---------- settings.set ----------
+
+test('validateSettingsValues: shape only', () => {
+  assert.equal(validateSettingsValues({ mood: 'calm' }), null);
+  assert.equal(validateSettingsValues({ a: 1.5, b: true, c: null, d: { verse: 1 }, e: '', f_2: 'x' }), null);
+  assert.equal(validateSettingsValues(Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`k${i}`, 1]))), null);
+  const fails = [
+    [null, /values: an object/],
+    [['mood'], /values: an object/],
+    [{}, /1–32 keys \(this has 0\)/],
+    [{ a: undefined }, /this has 0/],
+    [Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`k${i}`, 1])), /this has 33/],
+    [{ '1x': 1 }, /values\.1x: not a setting key/],
+    [{ 'a-b': 1 }, /not a setting key/],
+    [{ a: [1] }, /a setting value is/],
+    [{ a: NaN }, /a setting value is/],
+  ];
+  for (const [values, re] of fails) {
+    const r = validateSettingsValues(values);
+    assert.equal(r && r.code, 'invalid', JSON.stringify(values));
+    assert.match(r.message, re);
+  }
+});
+
+test('messages schema: settings.set', () => {
+  const c = (values) => fromPlugin({ v: 1, t: 'call', id: 1, method: 'settings.set', args: { values } }).valid;
+  assert.equal(c({ mood: 'calm' }), true);
+  assert.equal(c({ a: null, b: 2, c: false, d: { x: 'y' } }), true);
+  assert.equal(c({}), false);
+  assert.equal(c(Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`k${i}`, 1]))), false);
+  assert.equal(c({ '1x': 1 }), false);
+  assert.equal(c({ a: [1] }), false);
+  assert.equal(fromPlugin({ v: 1, t: 'call', id: 1, method: 'settings.set', args: {} }).valid, false);
+  assert.equal(METHODS['settings.set'], 'plugin');
+});
+
+test('rig.setSettings: checks the shape here, sends, and paces under Rig\'s bucket', async () => {
+  const times = [];
+  const sent = [];
+  const { host } = panelHost({ 'settings.set': (a) => { times.push(Date.now()); sent.push(a); return null; } });
+  const rig = plugin(host);
+  await rig.start();
+  const before = host.sent.length;
+  await assert.rejects(rig.setSettings({}), (e) => e instanceof RigError && e.code === 'invalid' &&
+    /^settings\.set: values: 1–32 keys/.test(e.message));
+  await assert.rejects(rig.setSettings({ 'bad key': 1 }), (e) => e.code === 'invalid');
+  assert.equal(host.sent.length, before);
+  const n = PANEL_LIMITS.sdkSettingsSetBurst + 2;
+  const t0 = Date.now();
+  await Promise.all(Array.from({ length: n }, (_, i) => rig.setSettings({ n: i })));
+  assert.deepEqual(sent.map((a) => a.values.n), Array.from({ length: n }, (_, i) => i), 'in order');
+  const bucket = { tokens: PANEL_LIMITS.settingsSetBurst, at: t0 };
+  for (const t of times) {
+    bucket.tokens = Math.min(PANEL_LIMITS.settingsSetBurst,
+      bucket.tokens + ((t - bucket.at) * PANEL_LIMITS.settingsSetPerSecond) / 1000);
+    bucket.at = t;
+    assert.ok(bucket.tokens >= 1, 'over Rig\'s settings.set bucket');
+    bucket.tokens -= 1;
+  }
+  assert.ok(Date.now() - t0 >= 450, 'the last two waited');
   assert.deepEqual(host.invalid, []);
 });

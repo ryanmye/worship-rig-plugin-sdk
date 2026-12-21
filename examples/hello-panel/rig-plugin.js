@@ -19,6 +19,7 @@
 // and the `panel` permission in the manifest, and `api: '1.1'` here,
 //   await rig.panel.set([{ type: 'toggle', id: 'on', label: 'On', value: false }]);
 //   rig.panel.onInput('on', ({ value }) => rig.panel.update('on', { value }));
+//   await rig.setSettings({ mood: 'calm' });  // the panel permission also writes the plugin's own settings
 
 /** The API version this SDK speaks (the newest minor it knows). */
 export const API_VERSION = '1.1';
@@ -43,6 +44,7 @@ export const METHODS = Object.freeze({
   'ui.notify': 'plugin',
   'panel.set': 'plugin',
   'panel.update': 'plugin',
+  'settings.set': 'plugin',
   'fs.list': 'plugin',
   'fs.stat': 'plugin',
   'fs.open': 'plugin',
@@ -240,6 +242,12 @@ export const PANEL_LIMITS = Object.freeze({
   sdkSetBurst: 3,
   sdkUpdatePerSecond: 18,
   sdkUpdateBurst: 36,
+  // settings.set (with the panel permission): 1–32 keys a call; Rig's bucket and the SDK's
+  settingsKeys: 32,
+  settingsSetPerSecond: 4,
+  settingsSetBurst: 8,
+  sdkSettingsSetPerSecond: 3.6,
+  sdkSettingsSetBurst: 7,
 });
 
 /** A panel item's type → its fields: kind, with '?' when optional (spec/api.md §9.6). `type` itself is implied. */
@@ -400,6 +408,31 @@ export function validatePanelUpdate(items, id, props) {
   return why ? bad(`props.${why}`) : null;
 }
 
+const SETTING_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * The shape checks of `settings.set` (API 1.1, spec/api.md §9.6): null when `values` may be sent, else why
+ * (`invalid`). Rig also checks each key against the manifest and each value against its field; the SDK can't (it
+ * doesn't see the manifest).
+ * @param {*} values
+ * @returns {{code: string, message: string}|null}
+ */
+export function validateSettingsValues(values) {
+  const bad = (message) => ({ code: 'invalid', message });
+  if (!isPlainObject(values)) return bad('values: an object {key: value, …}');
+  const keys = definedKeys(values);
+  if (!keys.length || keys.length > PANEL_LIMITS.settingsKeys) {
+    return bad(`values: 1–${PANEL_LIMITS.settingsKeys} keys (this has ${keys.length})`);
+  }
+  for (const k of keys) {
+    if (!SETTING_KEY.test(k)) return bad(`values.${k}: not a setting key`);
+    const v = values[k];
+    const ok = v === null || typeof v === 'string' || typeof v === 'boolean' || isNum(v) || isPlainObject(v);
+    if (!ok) return bad(`values.${k}: a setting value is text, a number, true or false, a map, or null`);
+  }
+  return null;
+}
+
 const copyJson = (v) => JSON.parse(JSON.stringify(v));
 
 /**
@@ -483,6 +516,9 @@ export class RigPlugin {
         chain: Promise.resolve(), waiting: 0 },
       'panel.update': { bucket: new TokenBucket(PANEL_LIMITS.sdkUpdateBurst, PANEL_LIMITS.sdkUpdatePerSecond),
         chain: Promise.resolve(), waiting: 0 },
+      'settings.set': {
+        bucket: new TokenBucket(PANEL_LIMITS.sdkSettingsSetBurst, PANEL_LIMITS.sdkSettingsSetPerSecond),
+        chain: Promise.resolve(), waiting: 0 },
     };
     this._bucket = new TokenBucket(LIMITS.sdkMessageBurst, LIMITS.sdkMessagesPerSecond);
     this._logBucket = new TokenBucket(LIMITS.logBurst, LIMITS.logPerSecond);
@@ -564,7 +600,7 @@ export class RigPlugin {
     if (STORAGE.has(method) && (this._storageWaiting > 0 || !this._storageBucket.take())) {
       return this._storageTurn().then(() => this._dispatch(method, args, { timeoutMs, signal }));
     }
-    // panel.set and panel.update (API 1.1) wait their turn the same way, under their own buckets
+    // panel.set, panel.update and settings.set (API 1.1) wait their turn the same way, under their own buckets
     const pace = Object.hasOwn(this._panelPace, method) ? this._panelPace[method] : null;
     if (pace && (pace.waiting > 0 || !pace.bucket.take())) {
       return this._pacedTurn(pace, method).then(() => this._dispatch(method, args, { timeoutMs, signal }));
@@ -685,6 +721,20 @@ export class RigPlugin {
     const values = await this.call('settings.get');
     this._settings = values || {};
     return this._settings;
+  }
+
+  /**
+   * API 1.1: write some of the plugin's own settings (settings.set, spec/api.md §9.6; needs the `panel` permission).
+   * `values` is {key: value} with 1–32 of the manifest's setting keys; null clears a field that isn't required. The
+   * shape is checked here (invalid, without a message); Rig checks each value against its field, all or nothing, and
+   * then sends settings.changed, which updates `settings`. Never a lan-host or secret field, or one a net entry names.
+   * @param {object} values
+   * @returns {Promise<null>}
+   */
+  setSettings(values) {
+    const bad = validateSettingsValues(values);
+    if (bad) return Promise.reject(new RigError(bad.code, `settings.set: ${bad.message}`));
+    return this.call('settings.set', { values });
   }
 
   /** The plugin's key-value store (256 KB in all). */

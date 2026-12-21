@@ -88,6 +88,8 @@ export const MESSAGES = [
   call('panel-2', 'panel.update', { id: 'level', props: { text: 'x', tone: 'warn', label: 'Level', style: 'plain',
     pressed: true, disabled: false, value: 'calm', options: [{ value: 'a', label: 'A' }, { value: 1, label: 'B' }],
     min: 0, max: 10, step: 1, valueText: '5' } }),
+  call('settings-1', 'settings.set', { values: { mood: 'calm', seconds: 4.5, loud: true, title: null,
+    sections: { verse: 1 } } }),
   call(6, 'fs.list', { h: 'h1' }),
   call('fs-page-2', 'fs.list', { h: 'h1', cursor: 'p2', limit: 200 }),
   call(7, 'fs.stat', { h: 'h1' }),
