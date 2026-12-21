@@ -1,10 +1,11 @@
 # Worship Rig plugin API 1.1
 
-Status: **1.1**, for Worship Rig 2.2. **1.1 adds two permissions to 1.0:** `play` (an integration may play notes on the
-user's own instruments, within Rig's caps: §9.5) and `panel` (an importer or an integration may add a tab to Perform's
-sidebar, which Rig draws from the plugin's description: §9.6). Everything else is 1.0 unchanged, and a 1.0 plugin runs
-on a 1.1 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence: MIT (this
-file, the schemas and the SDK).
+Status: **1.1**, for Worship Rig 2.2. **1.1 adds three permissions to 1.0:** `play` (an integration may play notes on
+the user's own instruments, within Rig's caps: §9.5), `panel` (an importer or an integration may add a tab to
+Perform's sidebar, which Rig draws from the plugin's description: §9.6) and `setlist` (an integration may build
+setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0 plugin
+runs on a 1.1 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence:
+MIT (this file, the schemas and the SDK).
 
 This is the contract between Worship Rig ("Rig", "the host") and a plugin. The machine-readable parts are
 [`manifest.schema.json`](manifest.schema.json) and [`messages.schema.json`](messages.schema.json) (JSON Schema
@@ -388,6 +389,8 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `play.start` | plugin → host | integration | `play` (API 1.1) |
 | `play.notes` | plugin → host | integration | `play` (API 1.1) |
 | `play.stop` | plugin → host | integration | `play` (API 1.1) |
+| `setlist.set` | plugin → host | integration (API 1.1) | `setlist` |
+| `setlist.undo` | plugin → host | integration (API 1.1) | `setlist` |
 
 A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
 
@@ -704,6 +707,37 @@ panel (rows included). It is required on an item that sends input and optional o
 - Under Perform Lock, panel controls need the same hold as Rig's other sidebar controls. They never take Space or Esc
   from the pedal or PANIC. A panel can't open overlays or popovers, and PANIC stays reachable.
 
+### 9.7 Building setlists (API 1.1, Rig 2.2)
+
+Needs the `setlist` permission (integrations, `"api": "1.1"`, `"minRig": "2.2.0"`). A plugin builds a setlist from
+songs **already in the user's library** and may set those songs' keys, so Rig's set matches a plan made elsewhere
+(a church planning service, a set list app). It never adds, deletes or renames songs, never changes a song's sounds,
+snapshots or notes, never touches a setlist the user made, and never selects a setlist or a song.
+
+- **`setlist.set {name, items, hands?}`** → `{id, created, songs, keys}`.
+  - `name`: 1–60 characters (Rig cleans it like other plugin text). Rig looks for a setlist of this name that **this
+    plugin** made: found, its songs are replaced (Perform stays on the current entry when that song is still there);
+    not found, a new setlist is added at the end of the list. A setlist of that name that the user (or another
+    plugin) made → `busy`, and nothing changes.
+  - `items`: 0–100 of `{song, key?}`. `song` is a library song id (`library.index`, so ask for
+    `"read": ["library.index"]`); an unknown id → `invalid`. The same song may appear twice (a reprise), but not in two
+    keys. `key` is the key the band should hear, a Rig key name (`C Db D Eb E F F# G Ab A Bb B`, minor with `m`:
+    `C#m`, `Bbm`…; the other spelling of the same pitch is accepted, `A#`, `Gb`). A song's major/minor doesn't change:
+    `Em` for a song in G major sets G (the relative key, the same notes).
+  - `hands`: how a key is applied. `"follow"` (default) works like Perform's key grid: the hands move with the key and
+    the song's Easy Transpose amount stays, so a song with no transpose is played in the new key (read from the plan's
+    chart). `"keep"` works like Perform's transpose: the hands stay and Easy Transpose takes up the difference.
+  - The key is the song's own key, as Perform's transpose sets it: it changes the song wherever it is used.
+  - `created`: a new setlist; `songs`: its entries; `keys`: the songs whose key changed.
+  - All or nothing: a refused call changes nothing. Rig shows "<Plugin> built “<name>”" with an **Undo** button.
+- **`setlist.undo {}`** → `{undone}`. Takes this plugin's last `setlist.set` back (one level, until Rig's window
+  reloads): a setlist it made is removed, a replaced one gets its earlier songs, and every key it changed goes back,
+  except what the user changed since. `undone: false` when there is nothing to undo.
+- **Errors:** `invalid`, `too-large` (over 100 items, or a 21st setlist from one plugin), `busy` (the name is someone
+  else's setlist), `locked` (Perform Lock is on), `failed` (the library is read-only), `no-permission`,
+  `rate-limited`, `stopped`.
+- **Rate:** `setlist.set` and `setlist.undo` together, 1 a second, burst 3 (§12).
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -781,6 +815,7 @@ This is **1.0's set**: later minors may add codes, so treat one you don't know a
 | `rig.get` (integrations) | 2 a second |
 | `net.ws` (integrations) | 4 sockets, 50 messages a second; each message must fit in a 64 KiB message |
 | `net.http` (integrations) | 1 a second, 30 a minute, 15 s each |
+| `setlist.set` + `setlist.undo` (API 1.1) | 1 a second, burst 3, together |
 | Your page's own requests (`rig-plugin://`) | the first request for each file, and for `/`, free; others 20 a second, burst 100; 2 file reads at once (§12.1) |
 
 Anything over a limit answers `rate-limited` (or `too-large` for sizes).
@@ -874,6 +909,7 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `panel` | importer, integration | `true`: a tab in Perform's sidebar, with a `panel` block (API 1.1, Rig 2.2; §9.6) |
 | `notify` | importer, integration | `true`: toasts through `ui.notify` |
 | `play` | integration | `true`: play notes on the user's instruments within Rig's caps (API 1.1, Rig 2.2; §9.5) |
+| `setlist` | integration (API 1.1) | `true`: build setlists from library songs and set their keys (§9.7) |
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback

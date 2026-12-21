@@ -41,6 +41,11 @@ export const MANIFESTS = {
     kind: 'integration', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
     permissions: { read: ['song'], play: true }, integration: {},
   },
+  planner: {
+    api: '1.1', id: 'org.example.planner', name: 'Planner', version: '0.1.0', author: 'Example Author',
+    kind: 'integration', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
+    permissions: { read: ['library.index'], setlist: true }, integration: {},
+  },
   content: {
     api: '1.0', id: 'net.example.pads', name: 'Pads pack', version: '1.0.0', author: 'Example Author',
     kind: 'content', minRig: '2.0.0', license: 'CC0-1.0', permissions: {},
@@ -124,6 +129,9 @@ export const MESSAGES = [
   call(29, 'play.notes', { events: [{ at: 0.5, note: 60, vel: 40, dur: 2 }, { at: 0, note: 21, vel: 96, dur: 0.05 },
     { at: 10, note: 108, vel: 1, dur: 60, place: 15 }, { at: 1, note: 60, vel: 30, dur: 1, place: 0 }] }),
   call(30, 'play.stop', {}),
+  call(31, 'setlist.set', { name: 'Sunday 9:00', items: [{ song: 'song:abc', key: 'F#m' }, { song: 'song:def' }],
+    hands: 'keep' }),
+  call(32, 'setlist.undo', {}),
   { v: 1, t: 'result', id: 1, ok: true, value: { items: [] } },
   { v: 1, t: 'result', id: 'b', ok: false, error: { code: 'no-permission', message: 'needs write' } },
   { v: 1, t: 'event', name: 'settings.changed', data: { padSeconds: 30 } },
@@ -152,6 +160,7 @@ export const VALUES = [
   ['#/$defs/value.importer.scan', { items: [{ key: 'k1', name: 'Felt Piano', out: 'samples', bytes: 8.1e8 }],
     next: 'k:100' }],
   ['#/$defs/value.importer.import', { imported: 1, failed: 0 }],
+  ['#/$defs/value.setlist.set', { id: 'set:1', created: true, songs: 2, keys: 1 }],
   ['#/$defs/value.settings.migrate', { values: { seconds: 120 } }],
 ];
 

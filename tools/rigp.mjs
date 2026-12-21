@@ -123,6 +123,12 @@ export function checkManifest(m) {
     const [a, b] = m.minRig.split('.').map(Number);
     if (a < 2 || (a === 2 && b < 2)) errors.push(`/minRig: play needs Worship Rig 2.2.0 or later (it says ${m.minRig})`);
   }
+  if (m.permissions && m.permissions.setlist !== undefined) {
+    // API 1.1 (Rig 2.2, spec/api.md §9.7): Rig refuses `setlist` in a 1.0 manifest, and a Rig before 2.2 has none
+    if (major === 1 && minor < 1) errors.push('/permissions/setlist: needs "api": "1.1"');
+    const [a, b] = m.minRig.split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 2)) errors.push(`/minRig: setlist needs Worship Rig 2.2.0 or later (it says ${m.minRig})`);
+  }
   if (m.kind === 'integration') {
     warnings.push('/kind: integrations are a draft in API 1.0 (Rig runs them from 2.1)');
     const [a, b] = m.minRig.split('.').map(Number);
@@ -908,6 +914,7 @@ export function summarizePermissions(m) {
   if (p.panel === true) out.push('Adds a tab to Perform\'s sidebar');
   if (p.notify === true) out.push('Shows short messages in Rig');
   if (p.play === true) out.push('Plays notes on your instruments (stops when you play or press Panic)');
+  if (p.setlist === true) out.push('Builds setlists from your library and sets those songs\' keys');
   if (!out.length) out.push('Asks for no permissions');
   return out;
 }

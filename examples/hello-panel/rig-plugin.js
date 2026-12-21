@@ -15,6 +15,8 @@
 //
 // API 1.1 (Rig 2.2) adds `play` (spec/api.md §9.5): with "api": "1.1" in the manifest and `api: '1.1'` here,
 //   await rig.play.start();  await rig.play.notes([{at: rig.play.now() + 1, note: 60, vel: 50, dur: 4}]);
+// API 1.1 (Rig 2.2) adds `setlist` (spec/api.md §9.7): with "api": "1.1" in the manifest and `api: '1.1'` here,
+//   await rig.setlist.set({name: 'Sunday', items: [{song: id, key: 'G'}]});   await rig.setlist.undo();
 //
 // Copy this file into your plugin folder: the host serves only your own files.
 //
@@ -28,7 +30,7 @@
 export const API_VERSION = '1.1';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
- * A plugin whose manifest says "1.1" (to use `play` or `panel`) passes `api: '1.1'`.
+ * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) passes `api: '1.1'`.
  */
 export const DEFAULT_API = '1.0';
 
@@ -68,6 +70,8 @@ export const METHODS = Object.freeze({
   'net.ws.send': 'plugin',
   'net.ws.close': 'plugin',
   'net.http': 'plugin',
+  'setlist.set': 'plugin',
+  'setlist.undo': 'plugin',
   'action.invoke': 'host',
   'play.start': 'plugin',
   'play.notes': 'plugin',
@@ -112,6 +116,43 @@ export function checkPlayEvents(events) {
     if (!num(e.dur) || e.dur < c.durMin || e.dur > c.durMax) return bad(`dur is ${c.durMin} to ${c.durMax} seconds`);
     if (e.place !== undefined && (!Number.isInteger(e.place) || e.place < 0 || e.place > c.placeMax)) {
       return bad(`place is a whole number from 0 to ${c.placeMax}`);
+    }
+  }
+  return null;
+}
+
+/** API 1.1 `setlist`: Rig's limits (spec/api.md §9.7). */
+export const SETLIST_LIMITS = Object.freeze({ items: 100, nameMax: 60, perPlugin: 20 });
+const SETLIST_KEY_RE = /^[A-G][#b]?m?$/;
+
+/**
+ * The per-call checks of `setlist.set` (spec/api.md §9.7): null when `args` may be sent, else why. Rig checks the
+ * library itself (song ids, the setlist's owner); this catches a malformed call without a round trip.
+ * @param {*} args
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkSetlist(args) {
+  const L = SETLIST_LIMITS;
+  const bad = (message) => ({ code: 'invalid', message });
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return bad('setlist.set needs {name, items}');
+  for (const k of Object.keys(args)) if (!['name', 'items', 'hands'].includes(k)) return bad(`unknown field ${k}`);
+  if (typeof args.name !== 'string' || !args.name.trim()) return bad(`name: 1-${L.nameMax} characters`);
+  if (args.hands !== undefined && args.hands !== 'follow' && args.hands !== 'keep') {
+    return bad('hands: "follow" or "keep"');
+  }
+  if (!Array.isArray(args.items)) return bad('items: a list');
+  if (args.items.length > L.items) return { code: 'too-large', message: `items: at most ${L.items}` };
+  const keys = new Map();
+  for (let i = 0; i < args.items.length; i++) {
+    const it = args.items[i];
+    if (!it || typeof it !== 'object' || Array.isArray(it) || Object.keys(it).some((k) => k !== 'song' && k !== 'key')
+      || typeof it.song !== 'string' || !it.song) return bad(`items[${i}]: {song, key?}`);
+    if (it.key !== undefined) {
+      if (typeof it.key !== 'string' || !SETLIST_KEY_RE.test(it.key)) {
+        return bad(`items[${i}].key: a key name like G, Bb or F#m`);
+      }
+      if (keys.has(it.song) && keys.get(it.song) !== it.key) return bad(`items[${i}]: the same song in two keys`);
+      keys.set(it.song, it.key);
     }
   }
   return null;
@@ -516,7 +557,7 @@ export function webkitChannel(g = globalThis) {
  * @param {object} opts
  * @param {string} opts.id the manifest id
  * @param {string} opts.version the manifest version
- * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; pass "1.1" to use `play` or `panel`)
+ * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; "1.1" for `play`, `panel`, `setlist`)
  * @param {{send: Function, onMessage: Function}} [opts.channel] default: webkitChannel()
  * @param {(from: number, to: number, values: object) => object|Promise<object>} [opts.migrate] settings migration
  * @param {number} [opts.callTimeoutMs] default timeout for calls (30 s; none for convert and out.commit)
@@ -608,6 +649,23 @@ export class RigPlugin {
         }));
         return () => offs.forEach((off) => off());
       },
+    };
+  }
+
+  /**
+   * API 1.1 `setlist` (spec/api.md §9.7; needs the `setlist` permission and `api: '1.1'`). Builds a setlist from
+   * library songs and sets those songs' keys; Rig never touches a setlist the user made.
+   *   set({name, items, hands?}) → {id, created, songs, keys}   checked here first (invalid / too-large)
+   *   undo()                     → {undone}                     the last set, taken back
+   */
+  get setlist() {
+    return {
+      set: (args) => {
+        const bad = checkSetlist(args);
+        if (bad) return Promise.reject(new RigError(bad.code, `setlist.set: ${bad.message}`));
+        return this.call('setlist.set', args);
+      },
+      undo: () => this.call('setlist.undo', {}),
     };
   }
 

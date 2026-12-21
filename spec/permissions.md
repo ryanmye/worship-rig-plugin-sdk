@@ -220,6 +220,17 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   Plugins: then the player's notes don't stop it, and notes that start while the player plays are played quietly
   (velocity 40 at most). PANIC and Pause all plugins always stop it.
 
+### `setlist`
+
+```json
+"setlist": true
+```
+
+- API 1.1, Rig 2.2, integrations only (the manifest must say `"api": "1.1"`). Builds setlists from songs already in
+  the user's library and sets those songs' keys (api.md §9.7). It never adds, deletes or renames songs, never changes
+  a song's sounds, snapshots or notes, and never touches a setlist the user made. A key it sets is the song's own key,
+  as Perform's transpose sets it. Every build can be undone (Rig's toast, or `setlist.undo`).
+
 ## Both code kinds
 
 ### `notify`
@@ -277,6 +288,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `panel` (Rig 2.2) | Add a tab to Perform's sidebar |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
+| `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |
 | none | Nothing: it asks for no permissions. |
 | unsigned, Rig 2.0 – 2.1.0 (developer switch only) | Not signed: nobody has reviewed this plugin. |
 | added from a folder (Rig 2.1.1) | Added from a folder: not checked by Worship Rig. Only add plugins you trust. |
