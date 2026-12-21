@@ -231,6 +231,28 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 - Toasts in Rig through `ui.notify`, at most one per 10 s (a bucket of 1, refilled at 0.1 a second; the SDK refuses
   an extra one locally with `rate-limited`).
 
+### `panel`
+
+```json
+"panel": true
+```
+
+- API 1.1, Rig 2.2, importers and integrations (the manifest must say `"api": "1.1"`, and should say
+  `"minRig": "2.2.0"`). Needs a `panel` block beside `permissions`, `"panel": { "title": "Ambient" }`: `title` is the
+  tab's label, 1–12 characters of display text. A content pack runs no code, so it can't ask. Rig refuses a `panel`
+  block without the permission, and the permission without a block.
+- Adds a tab to Perform's sidebar, in the Mac app. The plugin describes its controls (headings, text, buttons,
+  toggles, choices, sliders, rows and a status line; at most 48) with `panel.set` and `panel.update`, and Rig draws
+  them with its own components and sends the user's input back as `panel.input` (api.md §9.6). A plugin never draws
+  in Rig's window, can't open overlays or popovers, and can't cover PANIC. The tab names the plugin, so the panel
+  can't pass for Rig's own.
+- Also lets the plugin write its own settings with `settings.set` (api.md §9.6), so the panel and the Settings ›
+  Plugins form show the same values. Only keys the manifest declares, each checked like the Settings form checks it.
+  Never a field a `net` entry names or a `lan-host` field (that would move the plugin's network grant), and never a
+  `secret` field (a secret is typed by the user, in Settings).
+- Rates: `panel.set` 2 a second, burst 4; `panel.update` 20 a second, burst 40; `settings.set` 4 a second, burst 8.
+  Under Perform Lock, panel controls need the same hold as Rig's other sidebar controls.
+
 ## The permission sheet
 
 Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `permissionLines` in Worship Rig's
@@ -252,6 +274,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `net`, a `$setting:` host | Connect to the address in its “*Label*” setting (by default *host*), port *N*, … ; with no default: (none until you type one) |
 | `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
 | `exports` | Add “*label*” to MIDI Learn and pedals |
+| `panel` (Rig 2.2) | Add a tab to Perform's sidebar |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
 | none | Nothing: it asks for no permissions. |

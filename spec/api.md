@@ -1,7 +1,8 @@
 # Worship Rig plugin API 1.1
 
-Status: **1.1**, for Worship Rig 2.2. **1.1 adds one thing to 1.0: the `play` permission** (an integration may play
-notes on the user's own instruments, within Rig's caps: §9.5). Everything else is 1.0 unchanged, and a 1.0 plugin runs
+Status: **1.1**, for Worship Rig 2.2. **1.1 adds two permissions to 1.0:** `play` (an integration may play notes on the
+user's own instruments, within Rig's caps: §9.5) and `panel` (an importer or an integration may add a tab to Perform's
+sidebar, which Rig draws from the plugin's description: §9.6). Everything else is 1.0 unchanged, and a 1.0 plugin runs
 on a 1.1 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence: MIT (this
 file, the schemas and the SDK).
 
@@ -107,6 +108,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `importer` | importers | `{ "outputs": [...] }`: what the importer produces, any of `samples`, `pads`, `patches`; each must also be in `permissions.write` |
 | `integration` | integrations | `{ "keepPlayingOnDisconnect": true }` (optional field): Rig stays where it is if your outside app drops |
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
+| `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -181,6 +183,8 @@ characters or combining marks.
   lines ignored, spaces around the name and value trimmed); a value that reads as a number is stored as a number,
   anything else as a string. A `number` with `off: true` has an Off switch, which stores `null`.
 - When the user changes settings while you run, you get the event `settings.changed` with the whole new object.
+- With the `panel` permission (API 1.1), a plugin may write its own settings too, with `settings.set` (§9.6), except
+  `lan-host` and `secret` fields and a field a `net` entry names. You get `settings.changed` the same way.
 
 ### 5.3 settingsVersion migration
 
@@ -357,6 +361,9 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `storage.set` | plugin → host | all | — |
 | `status.set` | plugin → host | all | — |
 | `ui.notify` | plugin → host | all | `notify` |
+| `panel.set` | plugin → host | importer, integration | `panel` (API 1.1) |
+| `panel.update` | plugin → host | importer, integration | `panel` (API 1.1) |
+| `settings.set` | plugin → host | importer, integration | `panel` (API 1.1) |
 | `fs.list` | plugin → host | importer | `read` |
 | `fs.stat` | plugin → host | importer | `read` |
 | `fs.open` | plugin → host | importer | `read` |
@@ -621,6 +628,82 @@ every cap below; your plugin can't change one.
 - Nothing far ahead is queued in the engine: Rig hands each note over a moment (about 0.12 s) before it is due, so a
   stop is immediate. Plugin notes keep the audio awake like any note.
 
+### 9.6 A panel in Perform's sidebar (API 1.1, Rig 2.2)
+
+With the `panel` permission and a `panel` block in the manifest (`"panel": { "title": "Ambient" }`), an importer or an
+integration gets its own tab in Perform's sidebar, beside Drone, Setlist, Notes, Click and Chart. The plugin never
+draws: it sends a small JSON description of controls, and Rig draws them with its own sidebar components (its themes,
+44 px touch targets, Perform Lock rules and VoiceOver labels) and sends the user's input back. The panel is a view of
+the plugin's state: Rig keeps item values only to redraw them, and the plugin is the source of truth.
+
+- **`panel.set {items}`** → `null`. Replaces the whole panel. `items` is a list of at most **48 items**, the buttons
+  and toggles inside rows counted too (`too-large` past it). Each run starts with no panel: after a restart, send
+  `panel.set` again.
+- **`panel.update {id, props}`** → `null`. Changes props of one item (`value`, `label`, `disabled`, `pressed`, `text`,
+  `options`…). `props` may hold any prop of that item's type except `type`, `id` and `items` (update a row's buttons
+  and toggles by their own ids). The changed item must still be valid, or nothing changes (`invalid`). An unknown
+  `id`, or no `panel.set` yet in this run, is `invalid`.
+- Both are all or nothing: one bad item refuses the whole call and the panel stays as it was. Errors: `invalid`,
+  `too-large` (over 48 items), `rate-limited` (§12), `no-permission`, `stopped` (the plugin is being stopped).
+- **`settings.set {values}`** → `null`. Writes some of the plugin's own settings (§5), so a panel's toggles and
+  choices and the Settings › Plugins form stay one source of truth. Needs the `panel` permission (else
+  `no-permission`). `values` is `{key: value, …}` with 1–32 keys, each one the manifest declares in `settings`; each
+  value is checked against its field's type, choices and min / max exactly as the Settings form checks it, and `null`
+  clears a field that isn't required. An unknown key or a bad value is `invalid`, and nothing is stored (all or
+  nothing). Never writable, refused with `invalid` and a message saying why: a field a `net` entry names
+  (`$setting:<key>`) or a `lan-host` field (it would move the plugin's network grant), and a `secret` field (a secret
+  is typed by the user, in Settings). Rig stores the values, redraws the Settings form if it's open, then sends the
+  usual `settings.changed` (§10) with the whole new object.
+
+**Items.** Every item is `{type, id?, …}`. `id` is 1–32 characters of `a-z`, `0-9`, `_` and `-`, unique in the whole
+panel (rows included). It is required on an item that sends input and optional on the others (give one to
+`panel.update` it). An unknown `type`, or a field that isn't in the table for its type, is `invalid`.
+
+| Type | Props | Input sent |
+|---|---|---|
+| `heading` | `text` | — |
+| `text` | `text`, `tone?`: `"plain"` \| `"muted"` \| `"warn"` | — |
+| `button` | `id`, `label`, `style?`: `"primary"` \| `"plain"`, `pressed?` (a toggle look), `disabled?` | `{id}` |
+| `toggle` | `id`, `label`, `value` (a boolean), `disabled?` | `{id, value}` |
+| `choice` | `id`, `label?`, `options`: `[{value, label}]` (2–24), `value`, `disabled?` | `{id, value}` |
+| `slider` | `id`, `label`, `min`, `max`, `step?`, `value`, `valueText?`, `disabled?` | `{id, value}` |
+| `row` | `items`: 1–4 buttons or toggles, side by side | — |
+| `status` | `text`: one live line, announced politely | — |
+
+- **Strings** are plain text, never HTML. Rig cleans them like other display text (§4.3) and cuts a long one to
+  length with "…" rather than refusing it: a `label` at **40** characters, `text` at **200**, an option `label` at
+  **24**, `valueText` at **40**. A required string (`text`, a `label` without `?`, an option `label`) that is empty
+  after cleaning is `invalid`. Booleans are JSON `true` / `false`.
+- **`choice`**: an option's `value` is a string of 1–64 characters or a finite number, unique within the item. The
+  item's `value` is one of them, or `null` (nothing picked). Up to 5 options draw as segmented buttons; more draw as
+  the sidebar's own list.
+- **`slider`**: finite `min` < `max`; `step` > 0 (without one, any value). A `value` outside `min`…`max` is clamped.
+  `valueText` (e.g. `"40 %"`) is the value as people should read it.
+- **`row`**: only buttons and toggles, at most 4; a row can't hold a row.
+
+**Events** (ordinary events, §10):
+
+- **`panel.input {id, value?}`**: the user used a control. A button sends `{id}`, a toggle `{id, value}` (its new
+  boolean), a choice `{id, value}` (an option's value), a slider `{id, value}` (a number: at most 20 a second while it
+  moves, and the final value always). Rig draws the user's change at once (the toggle flips, the slider stays where it
+  was let go) and keeps it for redraws; confirm or correct it with `panel.update`. Rig drops input over 30 a second.
+- **`panel.shown {shown}`**: the panel became visible or hidden (the tab switched, the sidebar folded, Perform left),
+  and once at the start of each run, after `welcome`. You may skip updates while it's hidden: Rig keeps the last
+  state and redraws it when shown.
+
+**Where and how Rig shows it:**
+
+- Each enabled plugin with a `panel` is a sidebar module, in the same customize list as Rig's own (the ⋯ popover and
+  Settings › Perform layout). A new plugin panel is added shown, at the end, the first time; after that the user's
+  choice is kept. The tab's body starts with a small header line naming the plugin ("*Name* · plugin"), so it's clear
+  the panel is the plugin's, not Rig's.
+- The Mac app only (where plugins run). In Rig 2.2 the panel isn't on the iPad app or the phone or laptop remote.
+- While the plugin isn't running (stopped, paused, crashed, safe start), the tab stays and says "*Name* isn't
+  running", with a **Start** button when Settings › Plugins could start it. Disabling or removing the plugin removes
+  the tab (the shown or hidden choice is kept for a reinstall).
+- Under Perform Lock, panel controls need the same hold as Rig's other sidebar controls. They never take Space or Esc
+  from the pedal or PANIC. A panel can't open overlays or popovers, and PANIC stays reachable.
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -631,6 +714,8 @@ every cap below; your plugin can't change one.
 | `system.sleep` | none | The Mac is going to sleep |
 | `system.wake` | none | The Mac woke; reconnect anything you hold open |
 | `stop.warning` | `{reason}` | Rig will stop the plugin soon if this goes on (e.g. `rate-limited`, `idle`) |
+| `panel.input` | `{id, value?}` | The user used a control in your panel (API 1.1, §9.6) |
+| `panel.shown` | `{shown}` | Your panel was shown or hidden; also once at the start of each run (API 1.1) |
 | `net.ws.message` | `{sock, text}` | A WebSocket message arrived (integrations) |
 | `net.ws.closed` | `{sock}` | A WebSocket closed (integrations) |
 | `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `audio`, `page` (API 1.1, §9.5) |
@@ -684,6 +769,9 @@ This is **1.0's set**: later minors may add codes, so treat one you don't know a
 | `status` | `text` ≤ 80 characters |
 | `ui.notify` | 1 per 10 s (burst 1) |
 | `storage` | 10 a second, burst 20; 256 KB in all |
+| `panel.set` (API 1.1) | 2 a second, burst 4; at most 48 items (§9.6) |
+| `panel.update` (API 1.1) | 20 a second, burst 40 |
+| `settings.set` (API 1.1) | 4 a second, burst 8 |
 | `fs` (importers) | 1 MiB `out.write` chunks, 8 waiting; `fs.open` streams: 4 running and 4 waiting, 8 across plugins, 40 new a second (burst 80), 16 MiB a response (§9.3) |
 | `convert` (importers) | 2 running and 16 waiting a run, 120 s each |
 | `play.notes` (API 1.1) | 4 a second, burst 8; each call 1–64 events (§9.5 has the note caps) |
@@ -727,6 +815,11 @@ at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also 
 - `storage.get` and `storage.set`: a bucket of 9 a second, burst 18 (Rig's is 10, burst 20). A call past it isn't
   refused: it waits its turn, in call order, and is sent when the bucket allows (still while stopping, so an `onStop`
   handler can save many keys). Its timeout starts when it is sent.
+- `panel.set`, `panel.update` and `settings.set` (API 1.1): buckets of 1.8 a second, burst 3; 18 a second, burst 36;
+  and 3.6 a second, burst 7 (Rig's are 2, burst 4; 20, burst 40; 4, burst 8). A call past one waits its turn the same
+  way. `rig.panel` also checks the items before sending (§9.6), and `rig.setSettings` the shape of `values`, so a
+  mistake fails at once, without a message. (The SDK can't check values against their fields: it doesn't see the
+  manifest. Rig does.)
 - `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
   `rate-limited`. (PL7 decides.)
 
@@ -778,6 +871,7 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `actions` | integration | names from the grantable list in [`permissions.md`](permissions.md#actions) (24 names) |
 | `net` | integration | `[{proto, host, port, scope: "lan" \| "internet"}]` |
 | `exports` | integration | `[{name, label}]`: actions the user can bind to a pedal or MIDI Learn |
+| `panel` | importer, integration | `true`: a tab in Perform's sidebar, with a `panel` block (API 1.1, Rig 2.2; §9.6) |
 | `notify` | importer, integration | `true`: toasts through `ui.notify` |
 | `play` | integration | `true`: play notes on the user's instruments within Rig's caps (API 1.1, Rig 2.2; §9.5) |
 
@@ -798,6 +892,9 @@ tokens and trust.
   is refused at install ("Needs Worship Rig x.y").
 - Additions (a method, an optional field, an event, an error code) bump the minor. Removals and changes bump the
   major, and Rig keeps the old major working for about a year.
+- **1.1** (Rig 2.2) adds the `panel` permission and manifest block, `panel.set` / `panel.update` and the `panel.*`
+  events. A manifest that asks for `panel` must say `"api": "1.1"` (Rig refuses `panel` in a 1.0 manifest) and should
+  say `"minRig": "2.2.0"` (`rigp validate` requires it). With the SDK, pass `api: '1.1'` to `createPlugin()`.
 - `rig.info` lists the methods the host has, so you can check before you call something new.
 - **1.1** (Rig 2.2) adds the `play` permission, `play.start` / `play.notes` / `play.stop` and the `play.*` events.
   A manifest that asks for `play` must say `"api": "1.1"` (Rig refuses `play` in a 1.0 manifest) and should say

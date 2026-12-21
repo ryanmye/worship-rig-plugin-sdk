@@ -14,6 +14,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   says these aren't checked by it and asks people to add only plugins they trust.
 - **Rig 2.2** (API 1.1) adds the `play` permission: an integration decides which notes, when, and Rig plays them on
   the user's own instruments within its caps (`spec/api.md` §9.5). A plugin written for API 1.0 runs unchanged.
+- **Rig 2.2** (API 1.1) adds the `panel` permission: an importer or integration gets its own tab in Perform's sidebar,
+  which Rig draws from the plugin's list of controls (`spec/api.md` §9.6). A plugin written for API 1.0 runs unchanged.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here
@@ -24,6 +26,7 @@ tools/rigp.mjs               validate | sign | verify | pack | catalogue | keyge
 tools/release-plugin.sh      sign, pack, publish and list one plugin (for the catalogue's owner)
 examples/hello-importer/     a minimal importer plugin
 examples/hello-play/         a minimal `play` plugin (API 1.1): a pedal plays a broken chord in the song's key
+examples/hello-panel/        a minimal `panel` plugin (API 1.1): a sidebar tab with a mood, a switch and a level
 examples/manifests/          two sample manifests: an importer and a set-list follower
 test/vectors/                signing and catalogue test vectors, for other implementations
 ```
