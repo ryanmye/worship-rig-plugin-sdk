@@ -237,7 +237,8 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `exports` | Add “*label*” to MIDI Learn and pedals |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | none | Nothing: it asks for no permissions. |
-| unsigned (developer switch only) | Not signed: nobody has reviewed this plugin. |
+| unsigned, Rig 2.0 – 2.1.0 (developer switch only) | Not signed: nobody has reviewed this plugin. |
+| added from a folder (Rig 2.1.1) | Added from a folder: not checked by Worship Rig. Only add plugins you trust. |
 
 *N* is the quota (default 2). An update's sheet shows only the new lines (see Approvals).
 

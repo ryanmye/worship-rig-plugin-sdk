@@ -66,7 +66,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
   (§4.3): ASCII letters, digits, `_`, `-`, `.` and space; no backslash or control character; no segment starting with
   `.` or `~`; segments ≤ 255 characters, the path ≤ 1024. Two paths that differ only in case are refused (APFS would
   merge them). `~` is reserved because `rig-plugin://<id>/~f/…` is where `fs.open` streams live.
-- **Dot files are skipped; `__MACOSX` is refused.** A folder install (Install from folder…, Reload) copies your files
+- **Dot files are skipped; `__MACOSX` is refused.** A folder install (Add a plugin from a folder or Update from folder; in 2.0 – 2.1.0 Install from folder… or Reload) copies your files
   and skips every dot file and dot folder (`.DS_Store`, `.git`). It refuses the whole install for a symlink, a
   device, FIFO or socket, a `__MACOSX` folder, two names that differ only in case, or a path that breaks the rule
   above. `rigp validate` warns about dot files and `rigp pack` leaves them out of the zip, so what you test is what
@@ -221,7 +221,7 @@ installed ── start ──▶ starting ── hello ──▶ [settings.migra
 - **Idle.** An importer is idle when it has made no call and answered none for 600 s. `progress` messages don't count;
   the clock doesn't run while one of its conversions does. Rig checks every 30 s, so the stop comes between 600 and
   630 s; Rig 2.0 sends no `stop.warning` first (§10).
-- **Reload** (developer switch, §15) reinstalls the plugin from the folder it was installed from, by the same rules as
+- **Update from folder** (from 2.1.1; **Reload** behind the developer switch before that, §15) reinstalls the plugin from the folder it was installed from, by the same rules as
   an install: the same permissions reinstall quietly, new ones show the sheet (§13). If that folder now holds another
   plugin (another `id`), Reload refuses with `other-plugin` and changes nothing.
 - **While stopping.** Once Rig has sent `stop`, `ui.notify`, `rig.act` and every other call answer `stopped`, except
@@ -745,6 +745,12 @@ Inspector for plugin views. It is for people writing or testing plugins.
 - **From Rig 2.1** Settings › Plugins shows for everyone. Its **Available** list installs plugins from the signed
   catalogue (§19), and only those a pinned key signed (§16). **Install from folder…** (unsigned) stays behind the
   developer switch.
+- **From Rig 2.1.1** anyone can add a plugin from a folder: Settings › Plugins › **Add a plugin from a folder** ›
+  **Choose folder…**, with **Update from folder** in place of Reload. Rig warns that plugins from a folder aren't
+  checked by it, and the permission sheet adds "Added from a folder: not checked by Worship Rig. Only add plugins you
+  trust." An allowed folder plugin runs with the switch off. The switch now only turns on the Web Inspector. A
+  `com.ryanmye.*` id still installs only with Ryan's signature (§16), and a folder install and a catalogue install of
+  the same `id` never replace each other: remove one before adding the other.
 
 ## 16. Signing (from Rig 2.1)
 
