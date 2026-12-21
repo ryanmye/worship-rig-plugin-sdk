@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ryan Ye
 //
-// rig-plugin.js: the Worship Rig plugin SDK, API 1.0. One ES module, zero dependencies.
+// rig-plugin.js: the Worship Rig plugin SDK, API 1.1 (1.0 plugins work unchanged). One ES module, zero dependencies.
 //
 // It wraps the message channel described in spec/api.md: request/response calls with ids and timeouts, events,
 // typed errors (RigError), settings access, ping/pong, and the stop/bye handshake. It runs inside Rig's hidden
@@ -13,10 +13,18 @@
 //   await rig.start();                       // hello → welcome
 //   const info = await rig.call('rig.info');
 //
+// API 1.1 (Rig 2.2) adds `play` (spec/api.md §9.5): with "api": "1.1" in the manifest and `api: '1.1'` here,
+//   await rig.play.start();  await rig.play.notes([{at: rig.play.now() + 1, note: 60, vel: 50, dur: 4}]);
+//
 // Copy this file into your plugin folder: the host serves only your own files.
 
-/** The API version this SDK speaks. */
-export const API_VERSION = '1.0';
+/** The API version this SDK speaks (the newest minor it knows). */
+export const API_VERSION = '1.1';
+/**
+ * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
+ * A plugin whose manifest says "1.1" (to use `play`) passes `api: '1.1'`.
+ */
+export const DEFAULT_API = '1.0';
 
 /** Message types (`t`). */
 export const MESSAGE_TYPES = Object.freeze(['hello', 'welcome', 'call', 'result', 'event', 'status', 'progress',
@@ -52,12 +60,47 @@ export const METHODS = Object.freeze({
   'net.ws.close': 'plugin',
   'net.http': 'plugin',
   'action.invoke': 'host',
+  'play.start': 'plugin',
+  'play.notes': 'plugin',
+  'play.stop': 'plugin',
 });
 
 /** Event names. state.<topic> events come from rig.subscribe. */
 export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system.wake', 'stop.warning',
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
-  'state.lock', 'state.library.index', 'state.library.charts']);
+  'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player']);
+
+/** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
+ * per-call ones before sending, so a mistake fails fast without a round trip. */
+export const PLAY_CAPS = Object.freeze({
+  eventsPerCall: 64, notesPerSecond: 12, maxSounding: 16, velMax: 96, aheadSec: 10, lateSec: 1, durMin: 0.05,
+  durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256,
+});
+
+/**
+ * The per-call checks of `play.notes` (spec/api.md §9.5): null when `events` may be sent, else why.
+ * @param {*} events
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkPlayEvents(events) {
+  const c = PLAY_CAPS;
+  if (!Array.isArray(events) || !events.length) return { code: 'invalid', message: 'events: a list of 1 or more' };
+  if (events.length > c.eventsPerCall) return { code: 'too-large', message: `at most ${c.eventsPerCall} events a call` };
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    const bad = (why) => ({ code: 'invalid', message: `events[${i}]: ${why}` });
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur}');
+    for (const k of Object.keys(e)) if (!['at', 'note', 'vel', 'dur'].includes(k)) return bad(`unknown field ${k}`);
+    if (!num(e.at) || e.at < 0) return bad('at is session seconds, 0 or more');
+    if (!Number.isInteger(e.note) || e.note < c.noteMin || e.note > c.noteMax) {
+      return bad(`note is a whole number from ${c.noteMin} to ${c.noteMax}`);
+    }
+    if (!Number.isInteger(e.vel) || e.vel < 1 || e.vel > c.velMax) return bad(`vel is 1 to ${c.velMax}`);
+    if (!num(e.dur) || e.dur < c.durMin || e.dur > c.durMax) return bad(`dur is ${c.durMin} to ${c.durMax} seconds`);
+  }
+  return null;
+}
 
 /** Error codes a result can carry. */
 export const ERROR_CODES = Object.freeze(['invalid', 'locked', 'mac-only', 'rate-limited', 'too-large', 'failed',
@@ -242,7 +285,7 @@ export function webkitChannel(g = globalThis) {
  * @param {object} opts
  * @param {string} opts.id the manifest id
  * @param {string} opts.version the manifest version
- * @param {string} [opts.api] the manifest api (default API_VERSION)
+ * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; pass "1.1" to use `play`)
  * @param {{send: Function, onMessage: Function}} [opts.channel] default: webkitChannel()
  * @param {(from: number, to: number, values: object) => object|Promise<object>} [opts.migrate] settings migration
  * @param {number} [opts.callTimeoutMs] default timeout for calls (30 s; none for convert and out.commit)
@@ -253,7 +296,7 @@ export function createPlugin(opts) {
 }
 
 export class RigPlugin {
-  constructor({ id, version, api = API_VERSION, channel, migrate, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS } = {}) {
+  constructor({ id, version, api = DEFAULT_API, channel, migrate, callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS } = {}) {
     if (typeof id !== 'string' || typeof version !== 'string') throw new TypeError('createPlugin needs id and version');
     this.id = id;
     this.version = version;
@@ -284,7 +327,45 @@ export class RigPlugin {
     this._storageChain = Promise.resolve(); // storage calls waiting for a token, in order
     this._storageWaiting = 0;
     this.droppedLogs = 0;
+    this._play = null;           // API 1.1: {now, at} of the last play answer (session seconds, performance ms)
     this._channel.onMessage((text) => this._receive(text));
+  }
+
+  /**
+   * API 1.1 `play` (spec/api.md §9.5; needs the `play` permission and `api: '1.1'`). The plugin says which notes
+   * when; Rig plays them on the user's instruments, within its caps.
+   *   start()        → {now, caps}   opens a session; times are session seconds from here
+   *   notes(events)  → {now, queued} [{at, note, vel, dur}], 1–64 a call (checked here first: invalid / too-large)
+   *   stop()         → null          releases every note the session started
+   *   now()          → the session's time now (from the last answer and this page's clock), or null before start
+   *   on(fn)         → unsubscribe; fn(name, data) for play.stopped / play.released / play.player
+   */
+  get play() {
+    const clock = () => (globalThis.performance?.now ? globalThis.performance.now() : Date.now());
+    const mark = (v) => {
+      if (v && typeof v.now === 'number') this._play = { now: v.now, at: clock() };
+      return v;
+    };
+    return {
+      start: () => this.call('play.start').then(mark),
+      notes: (events) => {
+        const bad = checkPlayEvents(events);
+        if (bad) return Promise.reject(new RigError(bad.code, `play.notes: ${bad.message}`));
+        return this.call('play.notes', { events }).then(mark);
+      },
+      stop: () => this.call('play.stop').then((v) => {
+        this._play = null;
+        return v;
+      }),
+      now: () => (this._play ? this._play.now + (clock() - this._play.at) / 1000 : null),
+      on: (fn) => {
+        const offs = ['play.stopped', 'play.released', 'play.player'].map((n) => this.on(n, (data) => {
+          if (n === 'play.stopped') this._play = null;
+          fn(n, data);
+        }));
+        return () => offs.forEach((off) => off());
+      },
+    };
   }
 
   /** The welcome message: {api, rig, grants, settings, limits}; null before start() resolves. */

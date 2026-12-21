@@ -1,7 +1,9 @@
-# Worship Rig plugin API 1.0
+# Worship Rig plugin API 1.1
 
-Status: **1.0**, for Worship Rig 2.0. Importers and content packs are final. **Integrations are a draft**: Rig runs them
-from 2.1, and their methods may still change before then. Licence: MIT (this file, the schemas and the SDK).
+Status: **1.1**, for Worship Rig 2.2. **1.1 adds one thing to 1.0: the `play` permission** (an integration may play
+notes on the user's own instruments, within Rig's caps: §9.5). Everything else is 1.0 unchanged, and a 1.0 plugin runs
+on a 1.1 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence: MIT (this
+file, the schemas and the SDK).
 
 This is the contract between Worship Rig ("Rig", "the host") and a plugin. The machine-readable parts are
 [`manifest.schema.json`](manifest.schema.json) and [`messages.schema.json`](messages.schema.json) (JSON Schema
@@ -376,6 +378,9 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `net.ws.close` | plugin → host | integration | `net` |
 | `net.http` | plugin → host | integration | `net` |
 | `action.invoke` | host → plugin | integration | `exports` |
+| `play.start` | plugin → host | integration | `play` (API 1.1) |
+| `play.notes` | plugin → host | integration | `play` (API 1.1) |
+| `play.stop` | plugin → host | integration | `play` (API 1.1) |
 
 A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
 
@@ -550,6 +555,46 @@ and must leave Rig's free-disk floor (**25 GB**) free from the first write on. T
   `PUT` or `DELETE`.
 - Rig calls **`action.invoke {name, args?}`** when the user fires one of your `exports` from a pedal or MIDI Learn.
 
+### 9.5 Playing notes (API 1.1, Rig 2.2)
+
+With the `play` permission an integration decides **which notes, when**; Rig plays them on the user's own instruments,
+with its own engine. A plugin never makes a sound itself and never touches a fader, a sound or a song. Rig enforces
+every cap below; your plugin can't change one.
+
+- **`play.start {}`** → `{now: 0, caps}`. Opens a play session. `caps` are the numbers below. Times in `play.notes`
+  are **session seconds**: 0 is the moment this call was answered, on Rig's clock. Refused with `busy` while another
+  plugin is playing, or within 2 s of the player's last note (unless the user turned on "Keep playing quietly while I
+  play" for your plugin). Calling it again while open answers `{now}` (the session's time now).
+- **`play.notes {events}`** → `{now, queued}`. `events` is a list of 1–64 `{at, note, vel, dur}`:
+  - `at`: session seconds, at most **10 s** ahead of now. Up to 1 s late plays at once; later is `invalid`.
+  - `note`: a whole number from **21 to 108** (an 88-key piano). It is a physical note, as a keyboard plays it: the
+    song's Easy Transpose and Perform's transpose apply, and it sounds on **every place of the current song whose key
+    range covers it**. (On the Mac, a place filtered to one of the player's keyboards or to a MIDI channel doesn't
+    play plugin notes.) Read the `song` topic's `playKey` to play in the key the player's hands use.
+  - `vel`: a whole number from 1 to **96** (Rig's velocity ceiling).
+  - `dur`: **0.05 to 60** seconds. A note already sounding from your plugin is struck again; the pitch is released when
+    its last note ends.
+  - Rig also refuses a call that would make more than **12 note-ons in any one second** (session time), more than
+    **16 notes sounding at once**, or more than **256 notes waiting** (`rate-limited`, which counts toward the §12
+    suspension). A refused call queues **nothing**: it's all or nothing.
+  - `stopped` when no session is open (call `play.start`).
+- **`play.stop {}`** → `null`. Ends the session and releases every note it started (each instrument's own release
+  rings out). Nothing queued plays.
+- **Rig ends the session itself**, releases every note your plugin started and sends **`play.stopped {reason}`**:
+  - `player`: the player played a note (a key, a MIDI note or an on-screen key; not a pedal or a learned button).
+    This is the default. If the user turned on **"Keep playing quietly while I play"** for your plugin (Settings ›
+    Plugins), the session goes on instead: a note that starts while the player plays (within 4 s of their last note)
+    is played at velocity 40 at most, and you get **`play.player {playing}`** when they start and stop;
+  - `panic`: PANIC;
+  - `audio`: the audio engine restarted;
+  - `page`: Rig's window reloaded.
+  Pause all plugins, Stop, Disable, Remove, an update, a revocation or a crash end the plugin's run, and every note it
+  started with it (no event: the plugin is stopping). Safe start (⌥ at launch) starts no plugin.
+- **A song switch** releases every note and keeps the session: you get **`play.released {reason: "song"}`**, and your
+  next notes play on the new song's sounds.
+- Nothing far ahead is queued in the engine: Rig hands each note over a moment (about 0.12 s) before it is due, so a
+  stop is immediate. Plugin notes keep the audio awake like any note.
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -562,6 +607,9 @@ and must leave Rig's free-disk floor (**25 GB**) free from the first write on. T
 | `stop.warning` | `{reason}` | Rig will stop the plugin soon if this goes on (e.g. `rate-limited`, `idle`) |
 | `net.ws.message` | `{sock, text}` | A WebSocket message arrived (integrations) |
 | `net.ws.closed` | `{sock}` | A WebSocket closed (integrations) |
+| `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `audio`, `page` (API 1.1, §9.5) |
+| `play.released` | `{reason}` | Rig released your notes and the session goes on: `song` (API 1.1) |
+| `play.player` | `{playing}` | The player started or stopped playing, with "Keep playing quietly while I play" on (API 1.1) |
 | `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
 
 `state.*` events are sent at once, coalesced to at most 20 a second per topic.
@@ -612,6 +660,8 @@ This is **1.0's set**: later minors may add codes, so treat one you don't know a
 | `storage` | 10 a second, burst 20; 256 KB in all |
 | `fs` (importers) | 1 MiB `out.write` chunks, 8 waiting; `fs.open` streams: 4 running and 4 waiting, 8 across plugins, 40 new a second (burst 80), 16 MiB a response (§9.3) |
 | `convert` (importers) | 2 running and 16 waiting a run, 120 s each |
+| `play.notes` (API 1.1) | 4 a second, burst 8; each call 1–64 events (§9.5 has the note caps) |
+| `play.start`, `play.stop` (API 1.1) | 2 a second, burst 4 (together) |
 | An importer run | `quotaGB` bytes, 2000 files (folders and conversions count), the 25 GB free-disk floor, a 10-minute scan, an hour per `importer.import` call, 600 s idle |
 | `rig.act` (integrations) | 10 a second; PANIC its own 5 a second; heavy library operations 2 a second, burst 4 |
 | `rig.get` (integrations) | 2 a second |
@@ -703,6 +753,7 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `net` | integration | `[{proto, host, port, scope: "lan" \| "internet"}]` |
 | `exports` | integration | `[{name, label}]`: actions the user can bind to a pedal or MIDI Learn |
 | `notify` | importer, integration | `true`: toasts through `ui.notify` |
+| `play` | integration | `true`: play notes on the user's instruments within Rig's caps (API 1.1, Rig 2.2; §9.5) |
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
@@ -722,6 +773,9 @@ tokens and trust.
 - Additions (a method, an optional field, an event, an error code) bump the minor. Removals and changes bump the
   major, and Rig keeps the old major working for about a year.
 - `rig.info` lists the methods the host has, so you can check before you call something new.
+- **1.1** (Rig 2.2) adds the `play` permission, `play.start` / `play.notes` / `play.stop` and the `play.*` events.
+  A manifest that asks for `play` must say `"api": "1.1"` (Rig refuses `play` in a 1.0 manifest) and should say
+  `"minRig": "2.2.0"` (`rigp validate` requires it). With the SDK, pass `api: '1.1'` to `new RigPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 

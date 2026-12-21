@@ -107,6 +107,7 @@
   "#/$defs/integrationPermissions/properties/exports/type": "array",
   "#/$defs/integrationPermissions/properties/exports/minItems": 1,
   "#/$defs/integrationPermissions/properties/notify/const": true,
+  "#/$defs/integrationPermissions/properties/play/const": true,
   "#/$defs/actionName/enum": [
    "prevSong",
    "nextSong",
@@ -294,7 +295,10 @@
    "net.ws.open",
    "net.ws.send",
    "net.ws.close",
-   "net.http"
+   "net.http",
+   "play.start",
+   "play.notes",
+   "play.stop"
   ],
   "#/$defs/fromHost/allOf/1/properties/t/enum": [
    "welcome",
@@ -464,6 +468,9 @@
    "net.ws.send",
    "net.ws.close",
    "net.http",
+   "play.start",
+   "play.notes",
+   "play.stop",
    "action.invoke"
   ],
   "#/$defs/call/properties/args/type": "object",
@@ -490,6 +497,7 @@
   "#/$defs/call/allOf/20/then/required/args": true,
   "#/$defs/call/allOf/21/then/required/args": true,
   "#/$defs/call/allOf/22/then/required/args": true,
+  "#/$defs/call/allOf/23/then/required/args": true,
   "#/$defs/result/required/id": true,
   "#/$defs/result/required/ok": true,
   "#/$defs/result/properties/ok/type": "boolean",
@@ -508,7 +516,10 @@
      "system.wake",
      "stop.warning",
      "net.ws.message",
-     "net.ws.closed"
+     "net.ws.closed",
+     "play.stopped",
+     "play.released",
+     "play.player"
     ]
    },
    {
@@ -522,7 +533,10 @@
    "system.wake",
    "stop.warning",
    "net.ws.message",
-   "net.ws.closed"
+   "net.ws.closed",
+   "play.stopped",
+   "play.released",
+   "play.player"
   ],
   "#/$defs/event/properties/name/anyOf/1/type": "string",
   "#/$defs/event/properties/name/anyOf/1/pattern": "^state\\.(song|setlist|snapshot|transport|lock|library\\.index|library\\.charts)$",
@@ -531,6 +545,9 @@
   "#/$defs/event/allOf/1/then/required/data": true,
   "#/$defs/event/allOf/2/then/required/data": true,
   "#/$defs/event/allOf/3/then/required/data": true,
+  "#/$defs/event/allOf/4/then/required/data": true,
+  "#/$defs/event/allOf/5/then/required/data": true,
+  "#/$defs/event/allOf/6/then/required/data": true,
   "#/$defs/status/type": "object",
   "#/$defs/status/required/state": true,
   "#/$defs/status/properties/text/maxLength": 80,
@@ -759,6 +776,35 @@
   "#/$defs/value.settings.migrate/type": "object",
   "#/$defs/value.settings.migrate/required/values": true,
   "#/$defs/value.settings.migrate/properties/values/type": "object",
-  "#/$defs/value.settings.migrate/properties/values/maxProperties": 32
+  "#/$defs/value.settings.migrate/properties/values/maxProperties": 32,
+  "#/$defs/args.play.notes/type": "object",
+  "#/$defs/args.play.notes/required/events": true,
+  "#/$defs/args.play.notes/properties/events/type": "array",
+  "#/$defs/args.play.notes/properties/events/minItems": 1,
+  "#/$defs/args.play.notes/properties/events/maxItems": 64,
+  "#/$defs/playEvent/type": "object",
+  "#/$defs/playEvent/required/at": true,
+  "#/$defs/playEvent/required/note": true,
+  "#/$defs/playEvent/required/vel": true,
+  "#/$defs/playEvent/required/dur": true,
+  "#/$defs/playEvent/additionalProperties": false,
+  "#/$defs/playEvent/properties/at/type": "number",
+  "#/$defs/playEvent/properties/at/minimum": 0,
+  "#/$defs/playEvent/properties/note/type": "integer",
+  "#/$defs/playEvent/properties/note/minimum": 21,
+  "#/$defs/playEvent/properties/note/maximum": 108,
+  "#/$defs/playEvent/properties/vel/type": "integer",
+  "#/$defs/playEvent/properties/vel/minimum": 1,
+  "#/$defs/playEvent/properties/vel/maximum": 96,
+  "#/$defs/playEvent/properties/dur/type": "number",
+  "#/$defs/playEvent/properties/dur/minimum": 0.05,
+  "#/$defs/playEvent/properties/dur/maximum": 60,
+  "#/$defs/data.play.stopped/type": "object",
+  "#/$defs/data.play.stopped/required/reason": true,
+  "#/$defs/data.play.stopped/properties/reason/type": "string",
+  "#/$defs/data.play.stopped/properties/reason/minLength": 1,
+  "#/$defs/data.play.player/type": "object",
+  "#/$defs/data.play.player/required/playing": true,
+  "#/$defs/data.play.player/properties/playing/type": "boolean"
  }
 }

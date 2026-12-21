@@ -1,4 +1,4 @@
-# Permissions (API 1.0)
+# Permissions (API 1.1)
 
 A plugin lists what it needs in `manifest.json` → `permissions`. At install, Rig shows each one in plain words on the
 **permission sheet** and grants nothing more. Every check runs in Rig (in Swift for files, network, sizes and rates;
@@ -203,6 +203,23 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 
 - Actions the user can bind to a pedal or MIDI Learn. Rig calls `action.invoke {name}` when one fires.
 
+### `play`
+
+```json
+"play": true
+```
+
+- API 1.1, Rig 2.2, integrations only (the manifest must say `"api": "1.1"`). Plays notes on the user's own
+  instruments through Rig's engine: the plugin decides which notes and when, Rig makes the sound. It never changes a
+  sound, a fader, a song or a setting.
+- Rig enforces every cap (api.md §9.5): 1–64 events a call, at most 10 s ahead, notes 21–108, velocity at most 96,
+  0.05–60 s long, 12 note-ons a second, 16 notes at once, 256 waiting.
+- It stops, and every note it started is released, when the player plays a note, on PANIC, Pause all plugins, the
+  plugin's Stop, Disable, Remove, update, revocation or crash, an audio restart, and a reload of Rig's window. A song
+  switch releases its notes. The user may turn on **"Keep playing quietly while I play"** for one plugin in Settings ›
+  Plugins: then the player's notes don't stop it, and notes that start while the player plays are played quietly
+  (velocity 40 at most). PANIC and Pause all plugins always stop it.
+
 ## Both code kinds
 
 ### `notify`
@@ -236,6 +253,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
 | `exports` | Add “*label*” to MIDI Learn and pedals |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
+| `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
 | none | Nothing: it asks for no permissions. |
 | unsigned, Rig 2.0 – 2.1.0 (developer switch only) | Not signed: nobody has reviewed this plugin. |
 | added from a folder (Rig 2.1.1) | Added from a folder: not checked by Worship Rig. Only add plugins you trust. |
