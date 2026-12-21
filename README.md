@@ -10,6 +10,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   from a folder.
 - **Rig 2.1** shows Settings › Plugins to everyone. Its **Available** list installs signed plugins from the catalogue
   (§16, §19), and integrations (plugins that follow or control Rig for another app) run from 2.1.
+- **Rig 2.1.1** lets anyone add a plugin from a folder (Settings › Plugins › **Add a plugin from a folder**). Rig
+  says these aren't checked by it and asks people to add only plugins they trust.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here
@@ -33,8 +35,10 @@ test/vectors/                signing and catalogue test vectors, for other imple
    node tools/rigp.mjs validate path/to/your-plugin
    ```
 
-3. In Rig 2.0 or later, turn on the developer switch (§15), then Settings › Plugins › **Install from folder…**.
-   **Reload** picks up your changes; the Web Inspector works on plugin views.
+3. In Rig 2.1.1 or later, Settings › Plugins › **Add a plugin from a folder** › **Choose folder…**, then
+   **Update from folder** picks up your changes. Turn on the developer switch (§15) for the Web Inspector on plugin
+   views. (Rig 2.0 – 2.1.0: turn on the developer switch first; the buttons are **Install from folder…** and
+   **Reload**.)
 4. Pack it to share it:
 
    ```sh
