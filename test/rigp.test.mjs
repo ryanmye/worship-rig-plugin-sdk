@@ -54,7 +54,7 @@ test('the examples validate', () => {
 const base = MANIFESTS.importer;
 const CHECKS = [
   ['another major API', { api: '2.0' }, /not API 1\.x/],
-  ['a newer minor API', { api: '1.1' }, /needs API 1\.1/],
+  ['a newer minor API', { api: '1.2' }, /needs API 1\.2/],
   ['duplicate setting keys', { settings: [{ key: 'a', type: 'bool', label: 'A' }, { key: 'a', type: 'text', label: 'B' }] },
     /used twice/],
   ['min above max', { settings: [{ key: 'n', type: 'number', label: 'N', min: 5, max: 1 }] }, /min is above max/],

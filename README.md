@@ -1,7 +1,7 @@
 # Worship Rig plugin SDK
 
 The plugin API for [Worship Rig](https://github.com/ryanmye/worship-rig): the spec, its JSON schemas, a JavaScript
-SDK and `rigp`, a command-line tool. API **1.0**. MIT licensed.
+SDK and `rigp`, a command-line tool. API **1.1**. MIT licensed.
 
 Plugins run as sandboxed JavaScript inside Rig, one hidden WebKit view each, and talk to Rig in JSON over a message
 channel. Each asks for its permissions up front, and Rig shows them before it enables anything.
@@ -12,6 +12,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   (§16, §19), and integrations (plugins that follow or control Rig for another app) run from 2.1.
 - **Rig 2.1.1** lets anyone add a plugin from a folder (Settings › Plugins › **Add a plugin from a folder**). Rig
   says these aren't checked by it and asks people to add only plugins they trust.
+- **Rig 2.2** (API 1.1) adds the `panel` permission: an importer or integration gets its own tab in Perform's sidebar,
+  which Rig draws from the plugin's list of controls (`spec/api.md` §9.6). A plugin written for API 1.0 runs unchanged.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here
@@ -21,6 +23,7 @@ sdk/js/rig-plugin.js         the SDK: one ES module, no dependencies; copy it in
 tools/rigp.mjs               validate | sign | verify | pack | catalogue | keygen (Node 22, no dependencies)
 tools/release-plugin.sh      sign, pack, publish and list one plugin (for the catalogue's owner)
 examples/hello-importer/     a minimal importer plugin
+examples/hello-panel/        a minimal `panel` plugin (API 1.1): a sidebar tab with a mood, a switch and a level
 examples/manifests/          two sample manifests: an importer and a set-list follower
 test/vectors/                signing and catalogue test vectors, for other implementations
 ```

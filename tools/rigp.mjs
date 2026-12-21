@@ -25,7 +25,7 @@ import { compile, formatErrors } from './schema-lite.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 /** The API version this rigp checks against. */
-export const API_VERSION = '1.0';
+export const API_VERSION = '1.1';
 const SIGNATURE = 'SIGNATURE.json';
 const MANIFEST = 'manifest.json';
 
@@ -123,6 +123,19 @@ export function checkManifest(m) {
     if (a < 2 || (a === 2 && b < 1)) {
       warnings.push(`/minRig: ${m.minRig} is below 2.1.0, the first Rig to run integrations`);
     }
+  }
+  if ((m.permissions && m.permissions.panel !== undefined) || m.panel !== undefined) {
+    // API 1.1 (Rig 2.2, spec/api.md §9.6): a tab in Perform's sidebar. Rig refuses `panel` in a 1.0 manifest, the
+    // block without the permission and the permission without the block; a Rig before 2.2 has no plugin panels.
+    // (A content pack can't ask: the schema refuses both there.)
+    const asks = m.permissions && m.permissions.panel !== undefined;
+    if (asks && major === 1 && minor < 1) errors.push('/permissions/panel: needs "api": "1.1"');
+    if (m.panel !== undefined && !(m.permissions && m.permissions.panel === true)) {
+      errors.push('/panel: needs "permissions": { "panel": true }');
+    }
+    if (asks && m.panel === undefined) errors.push('/permissions/panel: needs a "panel" block');
+    const [a, b] = m.minRig.split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 2)) errors.push('/minRig: panel needs Worship Rig 2.2.0 or later');
   }
 
   const settings = Array.isArray(m.settings) ? m.settings : [];
@@ -886,6 +899,7 @@ export function summarizePermissions(m) {
   if (internet.length) out.push(`Connects to the internet: ${andList(internet)}`);
   const ex = p.exports || [];
   if (ex.length) out.push(`Adds ${ex.length} control${ex.length === 1 ? '' : 's'} to MIDI Learn and pedals`);
+  if (p.panel === true) out.push('Adds a tab to Perform\'s sidebar');
   if (p.notify === true) out.push('Shows short messages in Rig');
   if (!out.length) out.push('Asks for no permissions');
   return out;

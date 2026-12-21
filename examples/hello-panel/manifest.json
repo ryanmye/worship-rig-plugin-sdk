@@ -1,0 +1,17 @@
+{
+  "api": "1.1",
+  "id": "com.example.hello-panel",
+  "name": "Hello panel",
+  "version": "1.0.0",
+  "author": "Example Author",
+  "description": "A tab in Perform's sidebar with a mood, a switch and a level. It shows how a plugin panel works.",
+  "kind": "integration",
+  "minRig": "2.2.0",
+  "entry": "main.js",
+  "license": "MIT",
+  "permissions": {
+    "panel": true
+  },
+  "panel": { "title": "Hello" },
+  "integration": {}
+}

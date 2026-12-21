@@ -41,7 +41,34 @@ export const MANIFESTS = {
     kind: 'content', minRig: '2.0.0', license: 'CC0-1.0', permissions: {},
     content: { samples: ['samples/felt'], patchPacks: ['packs/main'], pads: ['pads'] },
   },
+  // API 1.1: a panel in Perform's sidebar, on both code kinds
+  panelIntegration: {
+    api: '1.1', id: 'org.example.ambient', name: 'Ambient', version: '0.1.0', author: 'Example Author',
+    kind: 'integration', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
+    permissions: { read: ['song'], panel: true }, panel: { title: 'Ambient' }, integration: {},
+  },
+  panelImporter: {
+    api: '1.1', id: 'org.example.panel-importer', name: 'Panel importer', version: '0.1.0', author: 'Example Author',
+    kind: 'importer', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
+    permissions: { read: [{ pick: 'folder', label: 'A folder', types: ['.wav'] }], write: ['samples'], panel: true },
+    panel: { title: 'Import' }, importer: { outputs: ['samples'] },
+  },
 };
+
+/** API 1.1: a panel with every item type, each with every optional field filled. */
+export const PANEL_ITEMS = [
+  { type: 'heading', id: 'head', text: 'Ambient' },
+  { type: 'text', id: 'hint', text: 'Pads follow the song key.', tone: 'muted' },
+  { type: 'button', id: 'go', label: 'Start', style: 'primary', pressed: false, disabled: false },
+  { type: 'toggle', id: 'on', label: 'Shimmer', value: true, disabled: false },
+  { type: 'choice', id: 'mood', label: 'Mood', options: [{ value: 'calm', label: 'Calm' }, { value: 2, label: 'Two' }],
+    value: 'calm', disabled: false },
+  { type: 'slider', id: 'level', label: 'Level', min: 0, max: 100, step: 5, value: 40, valueText: '40 %',
+    disabled: false },
+  { type: 'row', id: 'transport', items: [{ type: 'button', id: 'prev', label: 'Prev' },
+    { type: 'toggle', id: 'loop', label: 'Loop', value: false }] },
+  { type: 'status', id: 'status', text: 'Playing Calm' },
+];
 
 const call = (id, method, args) => (args === undefined ? { v: 1, t: 'call', id, method } : { v: 1, t: 'call', id, method, args });
 
@@ -57,6 +84,10 @@ export const MESSAGES = [
   call(3, 'storage.set', { key: 'last', value: { any: 'json' } }),
   call(4, 'status.set', { state: 'ok', text: 'Ready' }),
   call(5, 'ui.notify', { text: 'Imported 3 instruments' }),
+  call('panel-1', 'panel.set', { items: PANEL_ITEMS }),
+  call('panel-2', 'panel.update', { id: 'level', props: { text: 'x', tone: 'warn', label: 'Level', style: 'plain',
+    pressed: true, disabled: false, value: 'calm', options: [{ value: 'a', label: 'A' }, { value: 1, label: 'B' }],
+    min: 0, max: 10, step: 1, valueText: '5' } }),
   call(6, 'fs.list', { h: 'h1' }),
   call('fs-page-2', 'fs.list', { h: 'h1', cursor: 'p2', limit: 200 }),
   call(7, 'fs.stat', { h: 'h1' }),
@@ -87,6 +118,8 @@ export const MESSAGES = [
   { v: 1, t: 'event', name: 'settings.changed', data: { padSeconds: 30 } },
   { v: 1, t: 'event', name: 'system.wake' },
   { v: 1, t: 'event', name: 'stop.warning', data: { reason: 'idle' } },
+  { v: 1, t: 'event', name: 'panel.input', data: { id: 'mood', value: 'calm' } },
+  { v: 1, t: 'event', name: 'panel.shown', data: { shown: true } },
   { v: 1, t: 'event', name: 'net.ws.message', data: { sock: 's1', text: 'song' } },
   { v: 1, t: 'event', name: 'net.ws.closed', data: { sock: 's1' } },
   { v: 1, t: 'event', name: 'state.song', data: { id: 'song:abc' } },
