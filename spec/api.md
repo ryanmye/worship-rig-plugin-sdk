@@ -559,7 +559,7 @@ Topic values (each `null` when there is nothing to say, for example no current s
 
 | Topic | Value |
 |---|---|
-| `song` | `{id, name, key, playKey, tempo, timeSig, index, cued, places}`. `key` is the key the song sounds in, `playKey` the key the player's hands use (they differ under Easy Transpose); key names are `C Db D Eb E F F# G Ab A Bb B`, minor `Cm C#m Dm Ebm Em Fm F#m Gm G#m Am Bbm Bm`. `index` is the song's place in the set list, `cued` the id of a cued song. `places` (Rig 2.2) lists the song's filled places, in order: `[{place, name, kind, group, muted}]`, `place` the index you aim `play.notes` at (0-based; Rig's Edit view counts from 1), `name` the sound's name as Perform shows it, `kind` one word: `piano`, `keys`, `organ`, `pad`, `synth`, `lead`, `bells`, `guitar`, `bass`, `strings`, `choir`, `drone` or `other` (more words may come: treat one you don't know as `other`), `group` the sound picker's group (may be empty) |
+| `song` | `{id, name, key, playKey, tempo, timeSig, index, cued, places}`. `key` is the key the song sounds in, `playKey` the key the player's hands use (they differ under Easy Transpose); key names are `C Db D Eb E F F# G Ab A Bb B`, minor `Cm C#m Dm Ebm Em Fm F#m Gm G#m Am Bbm Bm`. `index` is the song's place in the set list, `cued` the id of a cued song. `places` (Rig 2.2) lists the song's filled places, in order: `[{place, name, kind, group, muted}]`, `place` the index you aim `play.notes` at (0-based; Rig's Edit view counts from 1), `name` the sound's name as Perform shows it, `kind` one word: `piano`, `keys`, `organ`, `pad`, `synth`, `lead`, `bells`, `guitar`, `bass`, `strings`, `choir`, `drone` or `other` (more words may come: treat one you don't know as `other`), `group` the sound picker's group (may be empty), `muted` whether the place is muted (notes aimed at it still play, at its muted level) |
 | `setlist` | `{id, name, index, songs: [{id, name, key, tempo}], more}` |
 | `snapshot` | `{songId, n, count}` (`n` 0-based, `null` when none plays) |
 | `transport` | `{click: {on, counting, available}, tempo, timeSig}` |
@@ -591,8 +591,8 @@ every cap below; your plugin can't change one.
     `places[].place`). The note then sounds on **that place only**: its key range and its keyboard / channel filter
     don't apply (you chose the place), its octave, transpose, touch, mono, sustain and level do, and so does the
     song's Easy Transpose. A note aimed at a place that is empty or that the song doesn't have is skipped (no error);
-    a muted place stays silent. After a song switch, `place` means the new song's place. Without `place`, a note
-    plays as described above. When `play.start`'s `caps.places` is `false` (an engine that can't aim at one place),
+    a muted place is not skipped: the note plays there at the place's muted level (silent while it stays muted).
+    After a song switch, `place` means the new song's place. Without `place`, a note plays as described above. When `play.start`'s `caps.places` is `false` (an engine that can't aim at one place),
     a note with `place` is skipped, never played on every place. Rig's caps count every note, aimed or not.
   - Rig also refuses a call that would make more than **12 note-ons in any one second** (session time), more than
     **16 notes sounding at once**, or more than **256 notes waiting** (`rate-limited`, which counts toward the §12
