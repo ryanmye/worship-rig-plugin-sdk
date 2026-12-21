@@ -947,28 +947,9 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
     else if (ids.has(e.id)) errors.push(`${at}.id: ${e.id} is listed twice`);
     else ids.add(e.id);
     if (typeof e.name !== 'string' || !e.name) errors.push(`${at}.name: must be a string`);
-    if (typeof e.version !== 'string' || !fieldCheck('semver')(e.version).valid) errors.push(`${at}.version: not semver`);
-    if (typeof e.minRig !== 'string' || !fieldCheck('rigVersion')(e.minRig).valid) {
-      errors.push(`${at}.minRig: not MAJOR.MINOR.PATCH`);
-    }
     if (typeof e.description !== 'string') errors.push(`${at}.description: must be a string`);
     if (!KINDS.includes(e.kind)) errors.push(`${at}.kind: must be one of ${KINDS.join(', ')}`);
-    const z = e.zip;
-    if (!z || typeof z !== 'object' || Array.isArray(z)) {
-      errors.push(`${at}.zip: must be {url, sha256, size}`);
-    } else {
-      if (typeof z.url !== 'string' || !/^https:\/\/[^\s/]+\/\S+\.zip$/.test(z.url)) {
-        errors.push(`${at}.zip.url: must be an https URL of a .zip`);
-      }
-      if (typeof z.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(z.sha256)) {
-        errors.push(`${at}.zip.sha256: must be 64 lowercase hex digits`);
-      }
-      if (!Number.isSafeInteger(z.size) || z.size < 1) errors.push(`${at}.zip.size: must be a positive integer`);
-    }
-    if (e.permissionsSummary !== undefined && (!Array.isArray(e.permissionsSummary) ||
-      !e.permissionsSummary.every((s) => typeof s === 'string'))) {
-      errors.push(`${at}.permissionsSummary: must be an array of strings`);
-    }
+    errors.push(...releaseErrors(e, at), ...newerErrors(e, at));
   });
   const revokedIds = new Set();
   revoked.forEach((r, i) => {
@@ -982,7 +963,9 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
     revokedIds.add(r.id);
     if (new Set(r.versions).size !== r.versions.length) errors.push(`${at}: a version is listed twice`);
     const live = plugins.find((e) => e && e.id === r.id);
-    if (live && r.versions.includes(live.version)) errors.push(`plugins: ${r.id} ${live.version} is revoked`);
+    for (const x of live ? releasesOf(live) : []) {
+      if (x && r.versions.includes(x.version)) errors.push(`plugins: ${r.id} ${x.version} is revoked`);
+    }
   });
   if (errors.length) return errors;
   const { sig, ...signed } = cat;
@@ -991,14 +974,79 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
   return errors;
 }
 
+/** The most releases an entry's `newer` may hold (spec section 19). */
+export const MAX_NEWER = 8;
+
+/** Problems with the fields each release has of its own: an entry's, or one of its `newer`. */
+function releaseErrors(e, at) {
+  const errors = [];
+  if (typeof e.version !== 'string' || !fieldCheck('semver')(e.version).valid) errors.push(`${at}.version: not semver`);
+  if (typeof e.minRig !== 'string' || !fieldCheck('rigVersion')(e.minRig).valid) {
+    errors.push(`${at}.minRig: not MAJOR.MINOR.PATCH`);
+  }
+  const z = e.zip;
+  if (!z || typeof z !== 'object' || Array.isArray(z)) {
+    errors.push(`${at}.zip: must be {url, sha256, size}`);
+  } else {
+    if (typeof z.url !== 'string' || !/^https:\/\/[^\s/]+\/\S+\.zip$/.test(z.url)) {
+      errors.push(`${at}.zip.url: must be an https URL of a .zip`);
+    }
+    if (typeof z.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(z.sha256)) {
+      errors.push(`${at}.zip.sha256: must be 64 lowercase hex digits`);
+    }
+    if (!Number.isSafeInteger(z.size) || z.size < 1) errors.push(`${at}.zip.size: must be a positive integer`);
+  }
+  if (e.permissionsSummary !== undefined && (!Array.isArray(e.permissionsSummary) ||
+    !e.permissionsSummary.every((s) => typeof s === 'string'))) {
+    errors.push(`${at}.permissionsSummary: must be an array of strings`);
+  }
+  return errors;
+}
+
+/**
+ * Problems with an entry's `newer` (Rig 2.2): each release checked like the entry, then the order: version and minRig
+ * both go up from the entry through the list, so every release is the newest for some Rig.
+ */
+function newerErrors(e, at) {
+  if (e.newer === undefined) return [];
+  if (!Array.isArray(e.newer)) return [`${at}.newer: must be an array`];
+  const errors = [];
+  if (e.newer.length > MAX_NEWER) errors.push(`${at}.newer: at most ${MAX_NEWER} releases, not ${e.newer.length}`);
+  e.newer.forEach((r, i) => {
+    const here = `${at}.newer[${i}]`;
+    if (!r || typeof r !== 'object' || Array.isArray(r)) {
+      errors.push(`${here}: not an object`);
+      return;
+    }
+    if (r.description !== undefined && typeof r.description !== 'string') {
+      errors.push(`${here}.description: must be a string`);
+    }
+    errors.push(...releaseErrors(r, here));
+  });
+  if (errors.length || releaseErrors(e, at).length) return errors;
+  [e, ...e.newer].forEach((r, i, all) => {
+    if (!i) return;
+    const p = all[i - 1];
+    const here = `${at}.newer[${i - 1}]`;
+    if (compareSemver(r.version, p.version) <= 0) errors.push(`${here}: ${r.version} must be above ${p.version}`);
+    if (compareSemver(r.minRig, p.minRig) <= 0) {
+      errors.push(`${here}: minRig ${r.minRig} must be above ${p.version}'s ${p.minRig}`);
+    }
+  });
+  return errors;
+}
+
 /** A catalogue as written to disk: fields in a fixed order, two-space JSON, a final newline. */
 function catalogueText(cat) {
   // known fields first, in the spec's order; any others kept after them, as the signature covers them too
-  const entry = ({ id, name, version, minRig, description, kind, zip, permissionsSummary, ...more }) => {
-    const { url, sha256: hash, size, ...zipMore } = zip;
-    return { id, name, version, minRig, description, kind, zip: { url, sha256: hash, size, ...zipMore },
-      ...(permissionsSummary !== undefined ? { permissionsSummary } : {}), ...more };
-  };
+  const zipText = ({ url, sha256: hash, size, ...more }) => ({ url, sha256: hash, size, ...more });
+  const release = ({ version, minRig, description, zip, permissionsSummary, ...more }) => ({ version, minRig,
+    ...(description !== undefined ? { description } : {}), zip: zipText(zip),
+    ...(permissionsSummary !== undefined ? { permissionsSummary } : {}), ...more });
+  const entry = ({ id, name, version, minRig, description, kind, zip, permissionsSummary, newer, ...more }) => (
+    { id, name, version, minRig, description, kind, zip: zipText(zip),
+      ...(permissionsSummary !== undefined ? { permissionsSummary } : {}),
+      ...(newer !== undefined ? { newer: newer.map(release) } : {}), ...more });
   const { seq, generated, keyId, plugins, revoked, sig, ...rest } = cat;
   return `${JSON.stringify({ seq, generated, keyId, plugins: plugins.map(entry), revoked, ...rest, sig }, null, 2)}\n`;
 }
@@ -1054,8 +1102,30 @@ export function updateCatalogue(indexPath, { key, keyId = DEFAULT_KEY_ID, keys =
   return { ok: true, errors: [], notes, catalogue: JSON.parse(text) };
 }
 
+/** An entry's releases, the oldest first: its own fields, then its `newer`. */
+function releasesOf(entry) {
+  return [entry, ...(Array.isArray(entry.newer) ? entry.newer : [])];
+}
+
+/** The entry of `releases` (oldest first): the first one's fields are the entry's own, the rest its `newer`. */
+function entryOf({ id, name, kind, description }, releases) {
+  const strip = ({ id: i, name: n, kind: k, newer, ...r }) => r;
+  const [first, ...rest] = releases.map(strip);
+  return { id, name, kind, ...first, description: first.description ?? description,
+    ...(rest.length ? { newer: rest } : {}) };
+}
+
+/** One line on which release each Rig gets, for an entry with `newer`; none for a plain one. */
+function releaseLines(entry) {
+  const all = releasesOf(entry);
+  const each = all.map((r) => `${r.version} for Rig ${r.minRig} and later`).join(', ');
+  return all.length < 2 ? [] : [`${entry.id}: ${each} (Rig 2.1 sees only ${entry.version})`];
+}
+
 /**
- * Add a plugin to the catalogue, or move its entry to a newer version, from its signed zip and the zip's URL.
+ * Add a release of a plugin to the catalogue, from its signed zip and the zip's URL (spec section 19). It takes the
+ * place of every older release that needs the same Rig or a later one. An older release for earlier Rigs stays: the
+ * oldest is the entry itself, the others are in its `newer`.
  * @param {string} indexPath
  * @param {{zip: string, url: string, summary?: string[]|null, key: string|object, keyId?: string, keys?: object,
  *   now?: Date}} opts summary: null leaves permissionsSummary out; undefined makes one from the manifest
@@ -1084,22 +1154,39 @@ export function catalogueAdd(indexPath, opts) {
     const r = cat.revoked.find((x) => x.id === m.id);
     if (r && r.versions.includes(m.version)) throw new Error(`${m.id} ${m.version} is revoked`);
     const old = cat.plugins.find((x) => x.id === m.id);
-    if (old) {
-      const c = compareSemver(m.version, old.version);
-      if (c < 0) throw new Error(`${m.id}: the catalogue has ${old.version}, newer than ${m.version}`);
-      if (c === 0 && old.zip.sha256 !== entry.zip.sha256) {
-        throw new Error(`${m.id} ${m.version} is already listed with other bytes; publish a new version`);
-      }
-      cat.plugins.splice(cat.plugins.indexOf(old), 1, entry);
-      return [c === 0 ? `${m.id} ${m.version}: entry refreshed` : `${m.id}: ${old.version} → ${m.version}`];
+    if (!old) {
+      cat.plugins.push(entry);
+      return [`${m.id} ${m.version}: added`];
     }
-    cat.plugins.push(entry);
-    return [`${m.id} ${m.version}: added`];
+    const releases = releasesOf(old);
+    const same = releases.find((x) => compareSemver(x.version, m.version) === 0);
+    if (same && same.zip.sha256 !== entry.zip.sha256) {
+      throw new Error(`${m.id} ${m.version} is already listed with other bytes; publish a new version`);
+    }
+    // a newer one that runs on every Rig this one does: this one would never be picked
+    const above = releases.find((x) => compareSemver(x.version, m.version) > 0 &&
+      compareSemver(x.minRig, m.minRig) <= 0);
+    if (above) throw new Error(`${m.id}: the catalogue has ${above.version}, newer than ${m.version}`);
+    const gone = releases.filter((x) => x === same || (compareSemver(x.version, m.version) < 0 &&
+      compareSemver(x.minRig, m.minRig) >= 0));
+    const list = [...releases.filter((x) => !gone.includes(x)), entry]
+      .sort((a, b) => compareSemver(a.version, b.version));
+    if (list.length > 1 && old.kind !== m.kind) { // an entry has one kind for all its releases
+      throw new Error(`${m.id}: ${old.version} is listed as ${old.kind}, not ${m.kind}`);
+    }
+    // one entry, one name: the newest release's
+    const next = entryOf({ ...old, name: list.at(-1) === entry ? m.name : old.name, kind: m.kind }, list);
+    cat.plugins.splice(cat.plugins.indexOf(old), 1, next);
+    const what = same ? `${m.id} ${m.version}: entry refreshed`
+      : gone.length ? `${m.id}: ${gone.map((x) => x.version).join(', ')} → ${m.version}`
+        : `${m.id} ${m.version}: added for Rig ${m.minRig} and later`;
+    return [what, ...releaseLines(next)];
   });
 }
 
 /**
- * Revoke versions of a plugin. A listed entry at a revoked version is taken out of plugins.
+ * Revoke versions of a plugin. A listed release at a revoked version is taken out; the oldest one left is then the
+ * entry, and with none left the entry goes.
  * @param {string} indexPath
  * @param {{id: string, versions: string[], key: string|object, keyId?: string, keys?: object, now?: Date}} opts
  */
@@ -1119,9 +1206,14 @@ export function catalogueRevoke(indexPath, opts) {
     r.versions = [...new Set([...r.versions, ...versions])].sort(compareSemver);
     notes.push(`${id}: revoked ${versions.join(', ')}`);
     const live = cat.plugins.find((x) => x.id === id);
-    if (live && r.versions.includes(live.version)) {
-      cat.plugins.splice(cat.plugins.indexOf(live), 1);
-      notes.push(`${id} ${live.version} is no longer listed; add a fixed version to list it again`);
+    const all = live ? releasesOf(live) : [];
+    const left = all.filter((x) => !r.versions.includes(x.version));
+    if (left.length < all.length) {
+      cat.plugins.splice(cat.plugins.indexOf(live), 1, ...(left.length ? [entryOf(live, left)] : []));
+      const out = all.filter((x) => !left.includes(x)).map((x) => x.version).join(', ');
+      notes.push(left.length
+        ? `${id} ${out} is no longer listed; ${left.map((x) => `${x.version} (Rig ${x.minRig})`).join(', ')} still is`
+        : `${id} ${out} is no longer listed; add a fixed version to list it again`);
     }
     return notes;
   });
@@ -1301,6 +1393,7 @@ export function main(argv, io = console) {
       const errors = catalogueErrors(cat, { keys });
       report({ errors });
       if (!errors.length) {
+        for (const line of cat.plugins.flatMap(releaseLines)) io.log(`note    ${line}`);
         io.log(`ok      seq ${cat.seq}, ${cat.plugins.length} plugin(s), ${cat.revoked.length} revocation(s), ` +
           `signed by ${cat.keyId}`);
       }

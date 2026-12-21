@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSyn
   cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateKeyPairSync, createHash } from 'node:crypto';
+import { generateKeyPairSync, createHash, createPrivateKey } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -348,6 +348,118 @@ test('catalogue: add, update, revoke, seq goes up, verify', () => {
   assert.match(catalogueSign(index, { ...opts, key: B.pem, keyId: A.keyId }).errors.join(), /this key is not test-a/);
 });
 
+test('catalogue: releases for later Rigs go in newer; the entry stays what Rig 2.1 reads', () => {
+  const index = join(tmp(), 'index.json');
+  const opts = { key: A.pem, keyId: A.keyId, ...KEYS };
+  const read = () => JSON.parse(readFileSync(index, 'utf8'));
+  const M = (version, minRig, more = {}) => ({ ...MANIFEST, version, minRig, ...more });
+  const zips = {};
+  const add = (m, o = {}) => {
+    const zip = (zips[`${m.version} ${m.minRig} ${m.name}`] ??= releaseZip(m));
+    return catalogueAdd(index, { ...opts, zip, url: URL_OF(m), ...o });
+  };
+  /** Every release listed, as 'version minRig', the entry's own first. */
+  const listed = () => read().plugins.flatMap((e) => [e, ...(e.newer || [])]).map((r) => `${r.version} ${r.minRig}`);
+  const ok = (r, want) => {
+    assert.deepEqual(r.errors, []);
+    assert.deepEqual(listed(), want);
+    assert.deepEqual(catalogueErrors(read(), KEYS), []);
+  };
+  ok(add(M('1.0.1', '2.1.0')), ['1.0.1 2.1.0']);
+  const old = read().plugins[0];
+
+  // a later Rig: beside the entry, which doesn't change
+  let r = add(M('1.1.0', '2.2.0', { name: 'Signed Two', description: 'With a tab' }));
+  ok(r, ['1.0.1 2.1.0', '1.1.0 2.2.0']);
+  assert.deepEqual(r.notes, ['com.example.signed 1.1.0: added for Rig 2.2.0 and later', 'com.example.signed: 1.0.1 ' +
+    'for Rig 2.1.0 and later, 1.1.0 for Rig 2.2.0 and later (Rig 2.1 sees only 1.0.1)']);
+  const e = read().plugins[0];
+  const { newer, ...own } = e;
+  assert.deepEqual(own, { ...old, name: 'Signed Two' }, 'the entry is 1.0.1 still, with the newest name');
+  assert.deepEqual(Object.keys(e), [...Object.keys(old), 'newer']);
+  assert.deepEqual(Object.keys(newer[0]), ['version', 'minRig', 'description', 'zip', 'permissionsSummary']);
+  assert.equal(newer[0].description, 'With a tab');
+  assert.equal(newer[0].zip.url, URL_OF(M('1.1.0')));
+  // the same Rig: in the place of the release it follows
+  ok(add(M('1.0.2', '2.1.0')), ['1.0.2 2.1.0', '1.1.0 2.2.0']);
+  assert.equal(read().plugins[0].name, 'Signed Two', 'an old line\'s fix keeps the name');
+  ok(add(M('1.2.0', '2.2.0')), ['1.0.2 2.1.0', '1.2.0 2.2.0']);
+  ok(add(M('1.3.0', '2.4.0')), ['1.0.2 2.1.0', '1.2.0 2.2.0', '1.3.0 2.4.0']);
+  // between two; the same again; no summary
+  ok(add(M('1.2.1', '2.3.0')), ['1.0.2 2.1.0', '1.2.0 2.2.0', '1.2.1 2.3.0', '1.3.0 2.4.0']);
+  r = add(M('1.2.1', '2.3.0'), { summary: null });
+  ok(r, ['1.0.2 2.1.0', '1.2.0 2.2.0', '1.2.1 2.3.0', '1.3.0 2.4.0']);
+  assert.match(r.notes[0], /1\.2\.1: entry refreshed/);
+  assert.equal('permissionsSummary' in read().plugins[0].newer[1], false);
+  // refused: never picked (a newer one runs on the same Rig), other bytes, another kind
+  const seq = read().seq;
+  assert.match(add(M('1.1.5', '2.2.0')).errors.join(), /the catalogue has 1\.2\.0, newer than 1\.1\.5/);
+  assert.match(add(M('1.2.0', '2.3.0', { name: 'Other' })).errors.join(), /1\.2\.0 is already listed with other bytes/);
+  const content = { api: '1.0', id: MANIFEST.id, name: 'C', version: '2.0.0', minRig: '2.5.0', author: 'x',
+    kind: 'integration', entry: 'main.js', license: 'MIT', permissions: { notify: true }, integration: {} };
+  assert.match(add(content).errors.join(), /1\.0\.2 is listed as importer, not integration/);
+  assert.equal(read().seq, seq, 'refusals write nothing');
+
+  // revoke: one of newer; then the entry's own, and the next release is the entry
+  r = catalogueRevoke(index, { ...opts, id: MANIFEST.id, versions: ['1.2.0'] });
+  ok(r, ['1.0.2 2.1.0', '1.2.1 2.3.0', '1.3.0 2.4.0']);
+  assert.match(r.notes.join(), /1\.2\.0 is no longer listed; 1\.0\.2 \(Rig 2\.1\.0\).* still is/);
+  assert.match(add(M('1.2.0', '2.2.0')).errors.join(), /is revoked/);
+  ok(catalogueRevoke(index, { ...opts, id: MANIFEST.id, versions: ['1.0.2'] }), ['1.2.1 2.3.0', '1.3.0 2.4.0']);
+  assert.deepEqual(Object.keys(read().plugins[0]), ['id', 'name', 'version', 'minRig', 'description', 'kind', 'zip',
+    'newer']);
+  // a release for an earlier Rig than any listed
+  ok(add(M('1.0.3', '2.1.0')), ['1.0.3 2.1.0', '1.2.1 2.3.0', '1.3.0 2.4.0']);
+  // one that runs everywhere takes every place; all revoked: no entry
+  ok(add(M('2.0.0', '2.1.0')), ['2.0.0 2.1.0']);
+  assert.equal('newer' in read().plugins[0], false);
+  ok(add(M('2.1.0', '2.2.0')), ['2.0.0 2.1.0', '2.1.0 2.2.0']);
+  r = catalogueRevoke(index, { ...opts, id: MANIFEST.id, versions: ['2.0.0', '2.1.0'] });
+  ok(r, []);
+  assert.match(r.notes.join(), /2\.0\.0, 2\.1\.0 is no longer listed; add a fixed version/);
+
+  // at most eight in newer
+  for (let i = 0; i <= 8; i += 1) assert.deepEqual(add(M(`3.${i}.0`, `2.${i + 1}.0`)).errors, []);
+  assert.equal(read().plugins[0].newer.length, 8);
+  assert.match(add(M('3.9.0', '2.10.0')).errors.join(), /newer: at most 8 releases, not 9/);
+  assert.equal(read().plugins[0].newer.length, 8, 'and nothing is written');
+});
+
+test('catalogue: a bad newer is named', () => {
+  const index = join(tmp(), 'index.json');
+  const opts = { key: A.pem, keyId: A.keyId, ...KEYS };
+  for (const m of [MANIFEST, { ...MANIFEST, version: '1.3.0', minRig: '9.0.0' }]) {
+    assert.deepEqual(catalogueAdd(index, { ...opts, zip: releaseZip(m), url: URL_OF(m) }).errors, []);
+  }
+  const { sig, ...cat } = JSON.parse(readFileSync(index, 'utf8'));
+  /** The errors once `change` was made to the entry and the whole signed again. */
+  const errors = (change) => {
+    const c = structuredClone(cat);
+    change(c.plugins[0], c);
+    c.sig = signValue(createPrivateKey(readFileSync(A.pem)), c);
+    return catalogueErrors(c, KEYS).join('\n');
+  };
+  assert.equal(errors(() => {}), '', 'signed again as it was');
+  assert.equal(errors((e) => { e.newer = []; }), '', 'an empty list');
+  const at = 'plugins\\[0\\]\\.newer\\[0\\]';
+  for (const [change, want] of [
+    [(e) => { e.newer = {}; }, 'newer: must be an array'],
+    [(e) => { e.newer = ['1.3.0']; }, `${at}: not an object`],
+    [(e) => { e.newer[0].version = '1.3'; }, `${at}\\.version: not semver`],
+    [(e) => { delete e.newer[0].minRig; }, `${at}\\.minRig: not MAJOR`],
+    [(e) => { e.newer[0].description = 4; }, `${at}\\.description: must be a string`],
+    [(e) => { delete e.newer[0].zip; }, `${at}\\.zip: must be`],
+    [(e) => { e.newer[0].zip.url = 'http://e.com/x.zip'; }, `${at}\\.zip\\.url`],
+    [(e) => { e.newer[0].zip.sha256 = 'A'; }, `${at}\\.zip\\.sha256`],
+    [(e) => { e.newer[0].zip.size = 0; }, `${at}\\.zip\\.size`],
+    [(e) => { e.newer[0].permissionsSummary = 'x'; }, `${at}\\.permissionsSummary`],
+    [(e) => { e.newer[0].version = e.version; }, `${at}: 1\\.2\\.0 must be above 1\\.2\\.0`],
+    [(e) => { e.newer.push({ ...e.newer[0], minRig: '9.1.0' }); }, 'newer\\[1\\]: 1\\.3\\.0 must be above 1\\.3\\.0'],
+    [(e) => { e.newer[0].minRig = e.minRig; }, `${at}: minRig .* must be above`],
+    [(e, c) => { c.revoked.push({ id: e.id, versions: ['1.3.0'] }); }, 'com\\.example\\.signed 1\\.3\\.0 is revoked'],
+  ]) assert.match(errors(change), new RegExp(want));
+});
+
 test('catalogue: tamper is caught, and a catalogue that fails is not built on', () => {
   const index = join(tmp(), 'index.json');
   const opts = { key: A.pem, keyId: A.keyId, ...KEYS };
@@ -483,6 +595,17 @@ test('vectors: test/vectors/ is exactly what the tools make today, and every mus
   const { sig, ...signed } = cat;
   assert.equal(canonicalJSON(signed), v.catalogue.payload);
   assert.equal(sig, v.catalogue.sig);
+  const later = JSON.parse(readFileSync(join(VECTORS_DIR, v.catalogueNewer.file), 'utf8'));
+  assert.deepEqual(catalogueErrors(later, keys), []);
+  const { sig: laterSig, ...laterSigned } = later;
+  assert.equal(canonicalJSON(laterSigned), v.catalogueNewer.payload);
+  assert.equal(laterSig, v.catalogueNewer.sig);
+  for (const p of v.catalogueNewer.picks) {
+    const all = [later.plugins[0], ...later.plugins[0].newer];
+    const fits = all.filter((x) => compareSemver(x.minRig, p.rig) <= 0);
+    const got = fits.at(-1) || all[0]; // both go up through the list
+    assert.deepEqual({ rig: p.rig, version: got.version, minRig: got.minRig, fits: fits.length > 0 }, p);
+  }
   for (const c of v.mustFail.catalogues) assert.notDeepEqual(catalogueErrors(c.index, keys), [], c.about);
   for (const c of v.mustFail.signatures) {
     const d = join(tmp(), 'v');

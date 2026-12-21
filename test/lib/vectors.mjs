@@ -26,7 +26,9 @@ export const VECTOR_KEYS = { [VECTOR_KEY_ID]: rawPublicKey(VECTOR_KEY) };
 const NOW = new Date('2026-12-19T12:00:00.000Z');
 const ID = 'com.example.vector';
 const VERSION = '1.0.0';
-const URL_BASE = 'https://github.com/example/rig-vector-plugin/releases/download/v1.0.0';
+const URL_BASE = 'https://github.com/example/rig-vector-plugin/releases/download';
+/** Later releases for index-newer.json: [version, minRig]. */
+const LATER = [['1.1.0', '2.2.0'], ['1.10.0', '2.4.0']];
 
 const MANIFEST = {
   api: '1.0', id: ID, name: 'Vector', version: VERSION, author: 'Example',
@@ -71,12 +73,35 @@ export function buildVectors() {
   const opts = { key: VECTOR_KEY, keyId: VECTOR_KEY_ID, keys: VECTOR_KEYS, now: NOW };
   const rv = catalogueRevoke(index, { ...opts, id: 'com.example.withdrawn', versions: ['0.9.0', '0.9.1'] });
   if (!rv.ok) throw new Error(rv.errors.join('\n'));
-  const a = catalogueAdd(index, { ...opts, zip: join(dir, zipName), url: `${URL_BASE}/${zipName}` });
+  const a = catalogueAdd(index, { ...opts, zip: join(dir, zipName), url: `${URL_BASE}/v${VERSION}/${zipName}` });
   if (!a.ok) throw new Error(a.errors.join('\n'));
+  // the same catalogue with later releases for later Rigs (their zips aren't kept)
+  const indexNewer = join(dir, 'index-newer.json');
+  cpSync(index, indexNewer);
+  for (const [version, minRig] of LATER) {
+    const d = join(dir, `plugin-${version}`);
+    cpSync(plugin, d, { recursive: true });
+    rmSync(join(d, 'SIGNATURE.json'));
+    writeFileSync(join(d, 'manifest.json'), `${JSON.stringify({ ...MANIFEST, version, minRig }, null, 2)}\n`);
+    const name = `${ID}-${version}.zip`;
+    for (const step of [() => sign(d, { key: VECTOR_KEY, keyId: VECTOR_KEY_ID, keys: VECTOR_KEYS }),
+      () => pack(d, join(dir, name), { keys: VECTOR_KEYS }),
+      () => catalogueAdd(indexNewer, { ...opts, zip: join(dir, name), url: `${URL_BASE}/v${version}/${name}` })]) {
+      const r = step();
+      if (!r.ok) throw new Error(r.errors.join('\n'));
+    }
+  }
 
   const sigDoc = JSON.parse(readFileSync(join(plugin, 'SIGNATURE.json'), 'utf8'));
   const cat = JSON.parse(readFileSync(index, 'utf8'));
   const { sig: catSig, ...catSigned } = cat;
+  const { sig: newerSig, ...newerSigned } = JSON.parse(readFileSync(indexNewer, 'utf8'));
+  /** The newer catalogue with its entry changed, signed again: only the shape is wrong. */
+  const resigned = (change) => {
+    const o = structuredClone(newerSigned);
+    change(o.plugins[0]);
+    return { ...o, sig: signValue(VECTOR_KEY, o) };
+  };
   const sigPayload = { id: ID, version: VERSION, files: sigDoc.files };
   const badHash = { ...sigDoc.files, 'main.js': '0'.repeat(64) };
   const vectors = {
@@ -89,6 +114,18 @@ export function buildVectors() {
       payload: canonicalJSON(sigPayload), sig: sigDoc.sig,
     },
     catalogue: { file: 'index.json', payload: canonicalJSON(catSigned), sig: catSig },
+    catalogueNewer: {
+      about: 'an entry with later releases for later Rigs (newer); picks: the release each Rig works with, and ' +
+        'whether it can run it (fits: false is "needs a later Rig", naming that release\'s minRig)',
+      file: 'index-newer.json', payload: canonicalJSON(newerSigned), sig: newerSig,
+      picks: [
+        { rig: '2.0.2', version: '1.0.0', minRig: '2.1.0', fits: false },
+        { rig: '2.1.2', version: '1.0.0', minRig: '2.1.0', fits: true },
+        { rig: '2.2.0', version: '1.1.0', minRig: '2.2.0', fits: true },
+        { rig: '2.3.9', version: '1.1.0', minRig: '2.2.0', fits: true },
+        { rig: '2.4.0', version: '1.10.0', minRig: '2.4.0', fits: true },
+      ],
+    },
     mustFail: {
       signatures: [
         { about: 'a file hash changed after signing', signature: { ...sigDoc, files: badHash } },
@@ -103,6 +140,16 @@ export function buildVectors() {
           { ...e, zip: { ...e.zip, sha256: 'f'.repeat(64) } })) } },
         { about: 'a revocation removed after signing', index: { ...cat, revoked: [] } },
         { about: 'an unknown key id', index: { ...cat, keyId: 'rig-1999-z' } },
+        { about: 'a newer release taken out after signing', index: { ...newerSigned, sig: newerSig,
+          plugins: newerSigned.plugins.map((e) => ({ ...e, newer: e.newer.slice(1) })) } },
+        { about: 'signed, but newer holds a version below the entry\'s',
+          index: resigned((e) => { e.newer[0].version = '0.9.0'; }) },
+        { about: 'signed, but newer lists a version twice',
+          index: resigned((e) => { e.newer[1].version = e.newer[0].version; }) },
+        { about: 'signed, but newer holds nine releases', index: resigned((e) => {
+          e.newer = Array.from({ length: 9 }, (_, i) => ({ ...e.newer[0], version: `1.${i + 1}.0`,
+            minRig: `2.${i + 2}.0` }));
+        }) },
       ],
     },
   };
@@ -110,8 +157,8 @@ export function buildVectors() {
   const text = JSON.stringify(vectors, null, 2).replace(/[\u007f-\u009f\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
   writeFileSync(join(dir, 'vectors.json'), `${text}\n`);
-  const files = ['vectors.json', 'index.json', zipName, 'plugin/SIGNATURE.json', 'plugin/manifest.json',
-    'plugin/main.js', 'plugin/lib/util.js'];
+  const files = ['vectors.json', 'index.json', 'index-newer.json', zipName, 'plugin/SIGNATURE.json',
+    'plugin/manifest.json', 'plugin/main.js', 'plugin/lib/util.js'];
   return { dir, files };
 }
 

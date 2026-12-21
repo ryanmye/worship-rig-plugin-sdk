@@ -1053,14 +1053,48 @@ fetched by the daily update check:
   pinned key.
 - `seq` only goes up. Rig keeps the highest `seq` it has accepted and ignores a catalogue with a lower one, so an old
   signed file can't be replayed to hide a revocation.
-- `generated` is an ISO 8601 UTC time. `plugins` holds one entry per id, sorted by id: the newest version.
+- `generated` is an ISO 8601 UTC time. `plugins` holds one entry per id, sorted by id. Its own `version`, `minRig`,
+  `description`, `zip` and `permissionsSummary` are one release: the newest, unless `newer` (below) holds later ones.
   `permissionsSummary` (optional) is a few short lines for the list; Rig still shows the full permission sheet (§13)
   before it enables anything.
 - `zip.url` is an HTTPS download, a release asset of the plugin's own repository, named `<id>-<version>.zip`. Rig
   checks `size` and `sha256` before it opens the zip, then checks `SIGNATURE.json` as for any signed plugin.
 - `revoked` lists versions Rig must not install, and stops and disables when installed (`stop.reason` `revoked`). A
-  revoked version is never in `plugins`.
-- The tools: `rigp catalogue add --index <index.json> --key <pem> --zip <zip> --url <url>` adds or updates an entry
-  from a signed zip (and refuses a downgrade, changed bytes under the same version, or a revoked version);
-  `rigp catalogue revoke … --id <id> --version <v>` adds a revocation; `rigp catalogue sign` re-signs. Each bumps
-  `seq` by one, sets `generated` and signs. `rigp catalogue verify <index.json>` checks one.
+  revoked version is never in `plugins`, nor in an entry's `newer`.
+- The tools: `rigp catalogue add --index <index.json> --key <pem> --zip <zip> --url <url>` adds a release from a signed
+  zip, in the entry or its `newer` (§19.1), and refuses a downgrade, changed bytes under the same version, or a revoked
+  version. `rigp catalogue revoke … --id <id> --version <v>` adds a revocation; `rigp catalogue sign` re-signs. Each
+  bumps `seq` by one, sets `generated` and signs. `rigp catalogue verify <index.json>` checks one.
+
+### 19.1 Releases for later Rigs: `newer` (from Rig 2.2)
+
+When a plugin's next version needs a later Rig, people on the earlier Rig should still be able to install the last
+version that runs there. So an entry may hold later releases beside its own:
+
+```json
+{ "id": "com.example.stage", "name": "Stage", "version": "1.0.1", "minRig": "2.1.0", "description": "…",
+  "kind": "integration", "zip": { "url": "…/com.example.stage-1.0.1.zip", "sha256": "<hex>", "size": 41234 },
+  "permissionsSummary": ["…"],
+  "newer": [
+    { "version": "1.1.0", "minRig": "2.2.0", "description": "…",
+      "zip": { "url": "…/com.example.stage-1.1.0.zip", "sha256": "<hex>", "size": 43210 },
+      "permissionsSummary": ["…"] } ] }
+```
+
+- The entry's own fields are the release for the earliest Rig. **Rig 2.1 reads only those**: it ignores fields it
+  doesn't know, `newer` included (the signature covers it all the same).
+- Each release in `newer` has `version`, `minRig` and `zip`, by the same rules as the entry's, and optionally
+  `description` (without one, the entry's) and `permissionsSummary` (without one, none is shown). `id`, `name` and
+  `kind` are the entry's.
+- At most 8 releases. Each `version` is above the entry's, by semver precedence, and listed once. The tools also write
+  them in order, with both `version` and `minRig` going up from the entry through the list, so each release is the
+  newest one for some Rig; `rigp catalogue verify` checks that.
+- **Rig 2.2 and later pick, per plugin**, the highest version that isn't revoked and whose `minRig` they meet, among
+  the entry's own release and `newer`. What Available shows, updates, installs and the download checks all use that
+  release. When none fits, Available says which Rig the plugin needs: the lowest `minRig` listed.
+- A malformed `newer` makes the whole catalogue invalid, as any malformed entry does.
+- `rigp catalogue add` puts a release where it belongs. It takes the place of every older version that needs the same
+  Rig or a later one; an older version for earlier Rigs stays. So 1.1.0 for Rig 2.2.0 goes in `newer` beside 1.0.1 for
+  Rig 2.1.0, and a later 1.0.2 for Rig 2.1.0 replaces 1.0.1. A version is refused as a downgrade when a newer one listed
+  runs on every Rig it does. `rigp catalogue revoke` takes the version out; if it was the entry's own, the next release
+  becomes the entry.

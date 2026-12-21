@@ -91,6 +91,9 @@ by one, sets `generated` and re-signs; `add` takes the entry from the signed zip
 bytes under an old version, or a revoked version. With no `--summary`, `add` writes a short permissions summary from
 the manifest.
 
+A version that needs a later Rig than the one listed doesn't replace it: `add` puts it in the entry's `newer` (§19.1),
+and each Rig installs the newest version it can run. The output names the release each Rig gets.
+
 ### Releasing a plugin
 
 `tools/release-plugin.sh` does a whole release of one plugin from its own repository:
@@ -114,7 +117,8 @@ npm test                      # node --test; no install step, there are no depen
 node test/lib/vectors.mjs --write   # rebuild test/vectors/ after a deliberate format change
 ```
 
-`test/vectors/` holds a signed plugin, its zip, a signed catalogue, canonical JSON cases and cases that must fail,
+`test/vectors/` holds a signed plugin, its zip, two signed catalogues (`index-newer.json` has releases for later Rigs,
+with the one each Rig picks in `vectors.json`), canonical JSON cases and cases that must fail,
 all made with a throwaway test key whose public half is in `vectors.json` (its seed is public in
 `test/lib/vectors.mjs`, so never trust it outside tests).
 
