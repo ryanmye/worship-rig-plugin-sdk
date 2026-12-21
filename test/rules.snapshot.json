@@ -107,6 +107,7 @@
   "#/$defs/integrationPermissions/properties/exports/type": "array",
   "#/$defs/integrationPermissions/properties/exports/minItems": 1,
   "#/$defs/integrationPermissions/properties/notify/const": true,
+  "#/$defs/integrationPermissions/properties/setlist/const": true,
   "#/$defs/actionName/enum": [
    "prevSong",
    "nextSong",
@@ -294,7 +295,9 @@
    "net.ws.open",
    "net.ws.send",
    "net.ws.close",
-   "net.http"
+   "net.http",
+   "setlist.set",
+   "setlist.undo"
   ],
   "#/$defs/fromHost/allOf/1/properties/t/enum": [
    "welcome",
@@ -464,6 +467,8 @@
    "net.ws.send",
    "net.ws.close",
    "net.http",
+   "setlist.set",
+   "setlist.undo",
    "action.invoke"
   ],
   "#/$defs/call/properties/args/type": "object",
@@ -490,6 +495,7 @@
   "#/$defs/call/allOf/20/then/required/args": true,
   "#/$defs/call/allOf/21/then/required/args": true,
   "#/$defs/call/allOf/22/then/required/args": true,
+  "#/$defs/call/allOf/24/then/required/args": true,
   "#/$defs/result/required/id": true,
   "#/$defs/result/required/ok": true,
   "#/$defs/result/properties/ok/type": "boolean",
@@ -759,6 +765,42 @@
   "#/$defs/value.settings.migrate/type": "object",
   "#/$defs/value.settings.migrate/required/values": true,
   "#/$defs/value.settings.migrate/properties/values/type": "object",
-  "#/$defs/value.settings.migrate/properties/values/maxProperties": 32
+  "#/$defs/value.settings.migrate/properties/values/maxProperties": 32,
+  "#/$defs/args.setlist.set/type": "object",
+  "#/$defs/args.setlist.set/required/name": true,
+  "#/$defs/args.setlist.set/required/items": true,
+  "#/$defs/args.setlist.set/additionalProperties": false,
+  "#/$defs/args.setlist.set/properties/name/type": "string",
+  "#/$defs/args.setlist.set/properties/name/minLength": 1,
+  "#/$defs/args.setlist.set/properties/name/maxLength": 240,
+  "#/$defs/args.setlist.set/properties/items/type": "array",
+  "#/$defs/args.setlist.set/properties/items/maxItems": 100,
+  "#/$defs/args.setlist.set/properties/hands/enum": [
+   "follow",
+   "keep"
+  ],
+  "#/$defs/setlistItem/type": "object",
+  "#/$defs/setlistItem/required/song": true,
+  "#/$defs/setlistItem/additionalProperties": false,
+  "#/$defs/setlistItem/properties/song/type": "string",
+  "#/$defs/setlistItem/properties/song/minLength": 1,
+  "#/$defs/setlistItem/properties/song/maxLength": 128,
+  "#/$defs/setlistItem/properties/key/type": "string",
+  "#/$defs/setlistItem/properties/key/pattern": "^[A-G][#b]?m?$",
+  "#/$defs/args.setlist.undo/type": "object",
+  "#/$defs/args.setlist.undo/maxProperties": 0,
+  "#/$defs/value.setlist.set/type": "object",
+  "#/$defs/value.setlist.set/required/id": true,
+  "#/$defs/value.setlist.set/required/created": true,
+  "#/$defs/value.setlist.set/required/songs": true,
+  "#/$defs/value.setlist.set/required/keys": true,
+  "#/$defs/value.setlist.set/properties/id/type": "string",
+  "#/$defs/value.setlist.set/properties/created/type": "boolean",
+  "#/$defs/value.setlist.set/properties/songs/type": "integer",
+  "#/$defs/value.setlist.set/properties/songs/minimum": 0,
+  "#/$defs/value.setlist.set/properties/songs/maximum": 100,
+  "#/$defs/value.setlist.set/properties/keys/type": "integer",
+  "#/$defs/value.setlist.set/properties/keys/minimum": 0,
+  "#/$defs/value.setlist.set/properties/keys/maximum": 100
  }
 }

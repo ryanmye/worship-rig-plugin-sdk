@@ -1,4 +1,4 @@
-# Permissions (API 1.0)
+# Permissions (API 1.1)
 
 A plugin lists what it needs in `manifest.json` → `permissions`. At install, Rig shows each one in plain words on the
 **permission sheet** and grants nothing more. Every check runs in Rig (in Swift for files, network, sizes and rates;
@@ -203,6 +203,17 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 
 - Actions the user can bind to a pedal or MIDI Learn. Rig calls `action.invoke {name}` when one fires.
 
+### `setlist`
+
+```json
+"setlist": true
+```
+
+- API 1.1, Rig 2.2, integrations only (the manifest must say `"api": "1.1"`). Builds setlists from songs already in
+  the user's library and sets those songs' keys (api.md §9.7). It never adds, deletes or renames songs, never changes
+  a song's sounds, snapshots or notes, and never touches a setlist the user made. A key it sets is the song's own key,
+  as Perform's transpose sets it. Every build can be undone (Rig's toast, or `setlist.undo`).
+
 ## Both code kinds
 
 ### `notify`
@@ -236,6 +247,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
 | `exports` | Add “*label*” to MIDI Learn and pedals |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
+| `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |
 | none | Nothing: it asks for no permissions. |
 | unsigned, Rig 2.0 – 2.1.0 (developer switch only) | Not signed: nobody has reviewed this plugin. |
 | added from a folder (Rig 2.1.1) | Added from a folder: not checked by Worship Rig. Only add plugins you trust. |
