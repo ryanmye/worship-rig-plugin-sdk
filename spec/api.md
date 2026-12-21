@@ -610,8 +610,14 @@ every cap below; your plugin can't change one.
   - `page`: Rig's window reloaded.
   Pause all plugins, Stop, Disable, Remove, an update, a revocation or a crash end the plugin's run, and every note it
   started with it (no event: the plugin is stopping). Safe start (⌥ at launch) starts no plugin.
-- **A song switch** releases every note and keeps the session: you get **`play.released {reason: "song"}`**, and your
-  next notes play on the new song's sounds.
+- **A song switch** releases every note, drops every note still waiting to start, and keeps the session: you get
+  **`play.released {reason: "song"}`**; queue the next notes (they play on the new song's sounds).
+- **A session may stay open with nothing to play** for as long as you like (waiting for quiet after the player
+  played, a long rest): Rig doesn't close an idle session or count it against you.
+- With **"Keep playing quietly while I play"** on, `play.start` isn't refused while the player plays; your notes are
+  capped instead.
+- **Timing**: plugin pages aren't throttled while hidden, but timers always jitter: queue notes ahead (up to 10 s) and
+  work out times from `now` (each answer's, or the SDK's `rig.play.now()`), not by counting timer ticks.
 - Nothing far ahead is queued in the engine: Rig hands each note over a moment (about 0.12 s) before it is due, so a
   stop is immediate. Plugin notes keep the audio awake like any note.
 
