@@ -2075,7 +2075,7 @@
       }
     },
     "playEvent": {
-      "description": "API 1.1: one note. at = session seconds (0 = when play.start was answered), note = a physical note (Easy Transpose applies), vel = velocity, dur = seconds. Rig's other caps (density, notes at once, how far ahead) are in api.md §9.5.",
+      "description": "API 1.1: one note. at = session seconds (0 = when play.start was answered), note = a physical note (Easy Transpose applies), vel = velocity, dur = seconds, place = one place of the song (optional). Rig's other caps (density, notes at once, how far ahead) are in api.md §9.5.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2103,6 +2103,12 @@
           "type": "number",
           "minimum": 0.05,
           "maximum": 60
+        },
+        "place": {
+          "description": "Optional: one of the current song's places (0-based, the song topic's places[].place); the note sounds there only. Absent: every place whose key range covers the note.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
         }
       }
     },

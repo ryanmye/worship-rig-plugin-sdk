@@ -89,7 +89,7 @@ export const MESSAGES = [
   call(27, 'action.invoke', { name: 'next', args: [] }),
   call(28, 'play.start', {}),
   call(29, 'play.notes', { events: [{ at: 0.5, note: 60, vel: 40, dur: 2 }, { at: 0, note: 21, vel: 96, dur: 0.05 },
-    { at: 10, note: 108, vel: 1, dur: 60 }] }),
+    { at: 10, note: 108, vel: 1, dur: 60, place: 15 }, { at: 1, note: 60, vel: 30, dur: 1, place: 0 }] }),
   call(30, 'play.stop', {}),
   { v: 1, t: 'result', id: 1, ok: true, value: { items: [] } },
   { v: 1, t: 'result', id: 'b', ok: false, error: { code: 'no-permission', message: 'needs write' } },

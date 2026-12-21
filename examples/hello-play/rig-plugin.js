@@ -74,8 +74,10 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
  * per-call ones before sending, so a mistake fails fast without a round trip. */
 export const PLAY_CAPS = Object.freeze({
   eventsPerCall: 64, notesPerSecond: 12, maxSounding: 16, velMax: 96, aheadSec: 10, lateSec: 1, durMin: 0.05,
-  durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256,
+  durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256, placeMax: 15,
 });
+
+const PLAY_EVENT_KEYS = ['at', 'note', 'vel', 'dur', 'place'];
 
 /**
  * The per-call checks of `play.notes` (spec/api.md §9.5): null when `events` may be sent, else why.
@@ -90,14 +92,17 @@ export function checkPlayEvents(events) {
   for (let i = 0; i < events.length; i++) {
     const e = events[i];
     const bad = (why) => ({ code: 'invalid', message: `events[${i}]: ${why}` });
-    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur}');
-    for (const k of Object.keys(e)) if (!['at', 'note', 'vel', 'dur'].includes(k)) return bad(`unknown field ${k}`);
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur, place?}');
+    for (const k of Object.keys(e)) if (!PLAY_EVENT_KEYS.includes(k)) return bad(`unknown field ${k}`);
     if (!num(e.at) || e.at < 0) return bad('at is session seconds, 0 or more');
     if (!Number.isInteger(e.note) || e.note < c.noteMin || e.note > c.noteMax) {
       return bad(`note is a whole number from ${c.noteMin} to ${c.noteMax}`);
     }
     if (!Number.isInteger(e.vel) || e.vel < 1 || e.vel > c.velMax) return bad(`vel is 1 to ${c.velMax}`);
     if (!num(e.dur) || e.dur < c.durMin || e.dur > c.durMax) return bad(`dur is ${c.durMin} to ${c.durMax} seconds`);
+    if (e.place !== undefined && (!Number.isInteger(e.place) || e.place < 0 || e.place > c.placeMax)) {
+      return bad(`place is a whole number from 0 to ${c.placeMax}`);
+    }
   }
   return null;
 }
@@ -335,7 +340,7 @@ export class RigPlugin {
    * API 1.1 `play` (spec/api.md §9.5; needs the `play` permission and `api: '1.1'`). The plugin says which notes
    * when; Rig plays them on the user's instruments, within its caps.
    *   start()        → {now, caps}   opens a session; times are session seconds from here
-   *   notes(events)  → {now, queued} [{at, note, vel, dur}], 1–64 a call (checked here first: invalid / too-large)
+   *   notes(events)  → {now, queued} [{at, note, vel, dur, place?}], 1–64 a call (checked here first: invalid / too-large)
    *   stop()         → null          releases every note the session started
    *   now()          → the session's time now (from the last answer and this page's clock), or null before start
    *   on(fn)         → unsubscribe; fn(name, data) for play.stopped / play.released / play.player

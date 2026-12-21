@@ -38,8 +38,10 @@ test('checkPlayEvents: the per-call caps', () => {
   assert.equal(checkPlayEvents([]).code, 'invalid');
   assert.equal(checkPlayEvents(Array(65).fill(ok)).code, 'too-large');
   assert.equal(checkPlayEvents(Array(64).fill(ok)), null);
+  assert.equal(checkPlayEvents([{ ...ok, place: 0 }, { ...ok, place: 15 }]), null);
   for (const bad of [{ ...ok, at: -1 }, { ...ok, note: 20 }, { ...ok, note: 109 }, { ...ok, note: 60.5 },
-    { ...ok, vel: 0 }, { ...ok, vel: 97 }, { ...ok, dur: 0.01 }, { ...ok, dur: 61 }, { ...ok, x: 1 }, [1]]) {
+    { ...ok, vel: 0 }, { ...ok, vel: 97 }, { ...ok, dur: 0.01 }, { ...ok, dur: 61 }, { ...ok, x: 1 }, [1],
+    { ...ok, place: -1 }, { ...ok, place: 16 }, { ...ok, place: 1.5 }, { ...ok, place: '1' }]) {
     assert.equal(checkPlayEvents([bad]).code, 'invalid', JSON.stringify(bad));
   }
 });
