@@ -829,6 +829,7 @@
    "muted",
    "warn"
   ],
+  "#/$defs/panelItem.text/properties/mini/type": "boolean",
   "#/$defs/panelItem.button/required/id": true,
   "#/$defs/panelItem.button/required/label": true,
   "#/$defs/panelItem.button/additionalProperties": false,

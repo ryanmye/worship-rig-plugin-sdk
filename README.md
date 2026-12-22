@@ -1,7 +1,7 @@
 # Worship Rig plugin SDK
 
 The plugin API for [Worship Rig](https://github.com/ryanmye/worship-rig): the spec, its JSON schemas, a JavaScript
-SDK and `rigp`, a command-line tool. API **1.4**. MIT licensed.
+SDK and `rigp`, a command-line tool. API **1.5**. MIT licensed.
 
 Plugins run as sandboxed JavaScript inside Rig, one hidden WebKit view each, and talk to Rig in JSON over a message
 channel. Each asks for its permissions up front, and Rig shows them before it enables anything.
@@ -20,6 +20,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   itself (`spec/api.md` §9.8); and the `sounds` permission: it may play recordings, its own and ones the user adds (§9.9). Plugins written for API 1.0 or 1.1 run unchanged.
 - **Rig 2.4** (API 1.3) adds `fade` to a played note (it rises from silence over up to 8 s) and `play.level` (a plugin
   swells and thins its own notes) (`spec/api.md` §9.5). Older plugins run unchanged.
+- **Rig 2.6** (API 1.5): `mini: true` on up to four panel items puts them on the card the menu-bar popover shows while the
+  plugin plays (`spec/api.md` §9.6). Without it Rig picks them.
 - **Rig 2.5** (API 1.4) adds the `songs` permission: a plugin describes a song in plain JSON, and Rig makes it in the user's
   library with the instruments that are there (`spec/api.md` §9.10). Older plugins run unchanged.
 - **Rig 2.5** (API 1.4) lets a plugin say where its notes and sounds sit round the listener, for the user's Surround
@@ -106,6 +108,9 @@ the manifest.
 
 A version that needs a later Rig than the one listed doesn't replace it: `add` puts it in the entry's `newer` (§19.1),
 and each Rig installs the newest version it can run. The output names the release each Rig gets.
+
+From Rig 2.6 a new release in the catalogue also reaches people who added the signed plugin from a folder, and an unsigned
+plugin can update from its own folder if the user turns that on. `spec/api.md` §19.2 has the rules.
 
 ### Releasing a plugin
 

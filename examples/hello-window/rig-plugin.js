@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ryan Ye
 //
-// rig-plugin.js: the Worship Rig plugin SDK, API 1.4 (older plugins work unchanged). One ES module, zero dependencies.
+// rig-plugin.js: the Worship Rig plugin SDK, API 1.5 (older plugins work unchanged). One ES module, zero dependencies.
 //
 // It wraps the message channel described in spec/api.md: request/response calls with ids and timeouts, events,
 // typed errors (RigError), settings access, ping/pong, and the stop/bye handshake. It runs inside Rig's hidden
@@ -47,8 +47,11 @@
 //   await rig.play.spots([{ id: 'left', az: -62 }]);   await rig.play.notes([{ at, note, vel, dur, spot: 'left' }]);
 //   await rig.sounds.play('rain', { pos: 'around' });   rig.surround.onChanged((mode) => …);
 
+// API 1.5 (Rig 2.6): `mini: true` on up to four panel items puts them on the menu-bar popover's card while the plugin
+// plays (spec/api.md §9.6); with "api": "1.5" in the manifest and `api: '1.5'` here.
+
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.4';
+export const API_VERSION = '1.5';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
  * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`)
@@ -595,6 +598,7 @@ export function cleanText(text, max) {
 export const PANEL_LIMITS = Object.freeze({
   items: 48,        // a panel.set, the buttons and toggles inside rows counted too (too-large past it)
   rowItems: 4,      // buttons and toggles in one row
+  miniItems: 4,     // API 1.5: items with mini: true
   idChars: 32,      // an id: 1–32 of a-z 0-9 _ -
   optionsMin: 2,    // a choice's options
   optionsMax: 24,
@@ -625,14 +629,15 @@ export const PANEL_LIMITS = Object.freeze({
 /** A panel item's type → its fields: kind, with '?' when optional (spec/api.md §9.6). `type` itself is implied. */
 const PANEL_FIELDS = Object.freeze({
   heading: { id: 'id?', text: 'text' },
-  text: { id: 'id?', text: 'text', tone: 'tone?' },
-  button: { id: 'id', label: 'label', style: 'style?', pressed: 'bool?', disabled: 'bool?' },
-  toggle: { id: 'id', label: 'label', value: 'bool', disabled: 'bool?' },
-  choice: { id: 'id', label: 'string?', options: 'options', value: 'choiceValue', disabled: 'bool?' },
+  text: { id: 'id?', text: 'text', tone: 'tone?', mini: 'bool?' },
+  button: { id: 'id', label: 'label', style: 'style?', pressed: 'bool?', disabled: 'bool?', mini: 'bool?' },
+  toggle: { id: 'id', label: 'label', value: 'bool', disabled: 'bool?', mini: 'bool?' },
+  choice: { id: 'id', label: 'string?', options: 'options', value: 'choiceValue', disabled: 'bool?',
+    mini: 'bool?' },
   slider: { id: 'id', label: 'label', min: 'num', max: 'num', step: 'step?', value: 'num', valueText: 'string?',
-    disabled: 'bool?' },
+    disabled: 'bool?', mini: 'bool?' },
   row: { id: 'id?', items: 'row' },
-  status: { id: 'id?', text: 'text' },
+  status: { id: 'id?', text: 'text', mini: 'bool?' },
   surround: { id: 'id?' }, // API 1.4: Rig's own switch (§9.11)
 });
 /** The item types, in the spec's order. */
@@ -731,6 +736,10 @@ function panelEntries(items) {
   return out;
 }
 
+/** API 1.5: at most four items may have `mini: true`. */
+const tooManyMini = (entries) => (entries.filter((e) => e.item.mini === true).length > PANEL_LIMITS.miniItems
+  ? { code: 'invalid', message: `mini: at most ${PANEL_LIMITS.miniItems} items may have it` } : null);
+
 /**
  * The checks of `panel.set` (spec/api.md §9.6), all of them: null when `items` may be sent, else why
  * (`too-large` over 48 items with the ones inside rows, else `invalid`).
@@ -754,7 +763,7 @@ export function validatePanelItems(items) {
     if (ids.has(item.id)) return { code: 'invalid', message: `${path}.id: "${item.id}" is used twice` };
     ids.add(item.id);
   }
-  return null;
+  return tooManyMini(entries);
 }
 
 /**
@@ -778,7 +787,8 @@ export function validatePanelUpdate(items, id, props) {
   const merged = { ...found.item };
   for (const k of definedKeys(props)) merged[k] = props[k];
   const why = panelItemProblem(merged, found.inRow);
-  return why ? bad(`props.${why}`) : null;
+  if (why) return bad(`props.${why}`);
+  return tooManyMini(entries.map((e) => (e === found ? { item: merged } : e)));
 }
 
 const SETTING_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;

@@ -1,6 +1,6 @@
-# Worship Rig plugin API 1.4
+# Worship Rig plugin API 1.5
 
-Status: **1.4**, for Worship Rig 2.5. **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
+Status: **1.5**, for Worship Rig 2.6. 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
 `play.spots`, `spot` in `play.notes`, `pos` in `sounds.play` / `sounds.set`, and Rig's Surround switch in a panel, **and adds the `songs` permission**: songs of its own in the user's library (§9.10). **1.3** (Rig 2.4)
 **added to 1.2's `play` permission** (§9.5): a note's own fade-in, `fade` in
 `play.notes`, and `play.level`, the level of your own notes. **1.2** (Rig 2.3) **added two permissions to 1.1:** `window` (an integration may have a window of
@@ -161,10 +161,10 @@ allowed on any type. Keys must be unique.
 
 | Type | Value your plugin sees | Extra fields |
 |---|---|---|
-| `text` | a string of at most 1024 characters | `default` (string) |
+| `text` | a string of at most 1024 characters, `mini?` | `default` (string) |
 | `number` | a number, or `null` when switched off | `default`, `min`, `max` (numbers; `min ≤ default ≤ max`); `off: true` adds an Off switch |
 | `bool` | `true` or `false` | `default` (boolean) |
-| `choice` | one of the choice values | `choices: [{value, label}]` (required, 1–64 of them, values 1–64 characters and unique); `default` (a value) |
+| `choice` | one of the choice values, `mini?` | `choices: [{value, label}]` (required, 1–64 of them, values 1–64 characters and unique); `default` (a value) |
 | `lan-host` | a host name or IP address, at most 253 characters | `default` (string). Rig checks it is on the local network when it is used (§13) |
 | `secret` | a string of at most 1024 characters | none: a secret has no default. Rig masks it and never logs it |
 | `map` | an object of at most 64 names (1–64 characters) to numbers or strings of at most 256 characters | `default` (object) |
@@ -307,7 +307,7 @@ Every message must fit in 64 KiB. These caps keep each one inside it:
 | `call` | both | `id`, `method`, `args` (an object; may be left out when a method takes none) |
 | `result` | both | `id` (the call's), `ok`; then `value` when `ok` is true, or `error {code, message}` when false |
 | `event` | host → plugin | `name`, `data` (§10) |
-| `status` | plugin → host | `state`, `text` (≤ 80 characters, optional) |
+| `status` | plugin → host, `mini?` | `state`, `text` (≤ 80 characters, optional) |
 | `progress` | plugin → host | `state`, `items[]`, `done`, `failed`, `total` (all but `state` optional) |
 | `log` | plugin → host | `level` (`debug`, `info`, `warn`, `error`), `text` (≤ 2048 characters) |
 | `ping` | host → plugin | `n`, an integer |
@@ -717,14 +717,16 @@ panel (rows included). It is required on an item that sends input and optional o
 |---|---|---|
 | `heading` | `text` | — |
 | `text` | `text`, `tone?`: `"plain"` \| `"muted"` \| `"warn"` | — |
-| `button` | `id`, `label`, `style?`: `"primary"` \| `"plain"`, `pressed?` (a toggle look), `disabled?` | `{id}` |
-| `toggle` | `id`, `label`, `value` (a boolean), `disabled?` | `{id, value}` |
+| `button` | `id`, `label`, `style?`: `"primary"` \| `"plain"`, `pressed?` (a toggle look), `disabled?`, `mini?` | `{id}` |
+| `toggle` | `id`, `label`, `value` (a boolean), `disabled?`, `mini?` | `{id, value}` |
 | `choice` | `id`, `label?`, `options`: `[{value, label}]` (2–24), `value`, `disabled?` | `{id, value}` |
-| `slider` | `id`, `label`, `min`, `max`, `step?`, `value`, `valueText?`, `disabled?` | `{id, value}` |
+| `slider` | `id`, `label`, `min`, `max`, `step?`, `value`, `valueText?`, `disabled?`, `mini?` | `{id, value}` |
 | `row` | `items`: 1–4 buttons or toggles, side by side | — |
 | `status` | `text`: one live line, announced politely | — |
 | `surround` (API 1.4) | nothing: Rig's own Surround switch (§9.11) | — (`surround.changed` instead) |
 
+- **`mini`** (API 1.5, Rig 2.6; `true` on at most four items, buttons and toggles in rows too, else `invalid`): on the
+  menu-bar popover's card, below. For `text`, `status`, `button`, `toggle`, `choice` and `slider`.
 - **Strings** are plain text, never HTML. Rig cleans them like other display text (§4.3) and cuts a long one to
   length with "…" rather than refusing it: a `label` at **40** characters, `text` at **200**, an option `label` at
   **24**, `valueText` at **40**. A required string (`text`, a `label` without `?`, an option `label`) that is empty
@@ -745,6 +747,19 @@ panel (rows included). It is required on an item that sends input and optional o
 - **`panel.shown {shown}`**: the panel became visible or hidden (the tab switched, the sidebar folded, Perform left),
   and once at the start of each run, after `welcome`. You may skip updates while it's hidden: Rig keeps the last
   state and redraws it when shown.
+
+**The menu-bar popover** (Rig 2.6): while your plugin has a play session open or a sound playing, Rig's menu-bar popover opens
+on a card of your plugin in place of the songs, with a switch between the two. Rig draws it:
+
+- It has the items marked `mini`. With none marked (every plugin from before 1.5) it has the panel's first `status`, first
+  `choice`, first `slider` and main button: the first with `style: "primary"`, else the first button or toggle. A good card is a
+  start and stop button, the choice people change most, a level, and a status that says what plays, or that it waits
+  because the user is playing.
+- Rig orders them: choices (as previous / name / next, whatever their number), text and status (two lines), buttons and toggles
+  side by side, sliders.
+- Input there is `panel.input` like any other, and `panel.shown` is `{shown: true}` while the card shows, also when the tab
+  doesn't. A plugin without a panel gets a card with its name and Stop, which stops the plugin.
+- When it stops, the card stays until the popover closes. A plugin the player's note stopped stays in the switch as paused.
 
 **Where and how Rig shows it:**
 
@@ -1310,6 +1325,9 @@ tokens and trust.
   `pos` and `secs` in `sounds.play` / `sounds.set`, and `surround` in `play.start`'s `caps` and in `sounds.list` (§9.11). A plugin that
   uses any of them must say `"api": "1.4"` and `"minRig": "2.5.0"` (`rigp validate` requires the two together). With the SDK, pass
   `api: '1.4'` to `createPlugin()`. No new permission: a place only affects what the plugin may already play.
+- **1.5** (Rig 2.6) adds `mini` on a panel's items (§9.6). A plugin that sends it must say `"api": "1.5"` (Rig refuses it from an
+  older one) and `"minRig": "2.6.0"` (`rigp validate` requires the two together). With the SDK, pass `api: '1.5'` to
+  `createPlugin()`. Without it a plugin has a card on Rig 2.6 all the same.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 
@@ -1473,3 +1491,27 @@ version that runs there. So an entry may hold later releases beside its own:
   Rig 2.1.0, and a later 1.0.2 for Rig 2.1.0 replaces 1.0.1. A version is refused as a downgrade when a newer one listed
   runs on every Rig it does. `rigp catalogue revoke` takes the version out; if it was the entry's own, the next release
   becomes the entry.
+
+### 19.2 Updates (from Rig 2.6)
+
+A plugin's page in Settings › Plugins has a switch, **Update automatically**.
+
+| the plugin | new versions come from | the switch at first |
+| --- | --- | --- |
+| signed, installed from the catalogue | the catalogue | on |
+| signed, added from a folder, in the catalogue, that folder unchanged since | the catalogue; the first update makes it a catalogue plugin | on |
+| signed, not in the catalogue, or its folder was changed since | its folder, by hand (Update from folder) | none |
+| unsigned, added from a folder | its folder | off |
+
+- An update installs at a quiet moment: two minutes without playing, no drone, no recording, no plugin playing, and your
+  plugin's window and import closed. Your plugin gets `stop` with reason `reload`, then starts again if it was running. Keep
+  what you need in `storage`: it stays, and so do the settings and the user's own sounds.
+- An update by itself never asks for more. If the new version's `permissions` or `kind` go beyond what the user approved, it
+  waits until the user updates and sees the sheet (§13).
+- It never changes the `id`, never goes to a lower or the same `version`, and never goes from signed to unsigned.
+- **From a folder**, Rig looks at `manifest.json` at launch, when Settings › Plugins opens and every 15 minutes. It takes a
+  higher `version` once every file is on the Mac and nothing has changed for 30 seconds (10 minutes if a file the installed
+  version has is gone, or if only `manifest.json` is new). So change the other files first and raise `version` last. If a sync
+  stopped halfway and Rig took a mixed copy, Update from folder replaces it.
+- **Working on a signed plugin?** While the folder you added it from differs from what is installed, the catalogue leaves your
+  copy alone. If the folder is unchanged and you want to stay on that version, turn the switch off.
