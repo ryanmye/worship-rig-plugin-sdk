@@ -1,7 +1,7 @@
 # Worship Rig plugin SDK
 
 The plugin API for [Worship Rig](https://github.com/ryanmye/worship-rig): the spec, its JSON schemas, a JavaScript
-SDK and `rigp`, a command-line tool. API **1.2**. MIT licensed.
+SDK and `rigp`, a command-line tool. API **1.3**. MIT licensed.
 
 Plugins run as sandboxed JavaScript inside Rig, one hidden WebKit view each, and talk to Rig in JSON over a message
 channel. Each asks for its permissions up front, and Rig shows them before it enables anything.
@@ -18,6 +18,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   which Rig draws from the plugin's list of controls (`spec/api.md` §9.6). A plugin written for API 1.0 runs unchanged.
 - **Rig 2.3** (API 1.2) adds the `window` permission: an integration may have a window of its own, with a page it draws
   itself (`spec/api.md` §9.8); and the `sounds` permission: it may play recordings, its own and ones the user adds (§9.9). Plugins written for API 1.0 or 1.1 run unchanged.
+- **Rig 2.4** (API 1.3) adds `fade` to a played note (it rises from silence over up to 8 s) and `play.level` (a plugin
+  swells and thins its own notes) (`spec/api.md` §9.5). Older plugins run unchanged.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here

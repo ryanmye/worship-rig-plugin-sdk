@@ -43,6 +43,14 @@ test('rigp: sounds on an integration, API 1.2 and Rig 2.3; its rules in their ex
   assert.ok(summarizePermissions(W).includes('Plays its own sounds, and sounds you add to it'));
 });
 
+test('up to 32 sounds below API 1.3, up to 64 from it', () => {
+  const list = (n) => Array.from({ length: n }, (_, i) => ({ ...W.sounds[0], id: `s${i}` }));
+  assert.deepEqual(checkManifest({ ...W, sounds: list(32) }).errors, []);
+  assert.ok(checkManifest({ ...W, sounds: list(33) }).errors.includes('/sounds: at most 32 below API 1.3 (it lists 33)'));
+  assert.deepEqual(checkManifest({ ...W, api: '1.3', minRig: '2.4.0', sounds: list(64) }).errors, []);
+  assert.equal(schema({ ...W, sounds: list(65) }).valid, false);
+});
+
 test('schema: what a sound may be', () => {
   assert.equal(schema(W).valid, true);
   for (const bad of [{ id: 'Rain' }, { id: 'u-rain' }, { id: '-x' }, { id: 'x'.repeat(33) }, { file: 'rain.ogg' },

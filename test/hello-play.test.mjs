@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPlugin, RigError, PLAY_CAPS, checkPlayEvents } from '../examples/hello-play/rig-plugin.js';
+import { createPlugin, RigError, PLAY_CAPS, checkPlayEvents, checkPlayLevel } from '../examples/hello-play/rig-plugin.js';
 import { setup, parseKey, brokenChord } from '../examples/hello-play/main.js';
 import { validate, summarizePermissions } from '../tools/rigp.mjs';
 import { FakeHost, tick } from './lib/fake-host.mjs';
@@ -55,6 +55,7 @@ function playHost() {
       'rig.get': () => ({ id: 's1', name: 'Song', key: 'D', playKey: 'Ebm', tempo: 72 }),
       'play.start': (a) => { calls.push(['start', a]); return { now: 0, caps: { velMax: 96 } }; },
       'play.notes': (a) => { calls.push(['notes', a]); return { now: 0.2, queued: a.events.length }; },
+      'play.level': (a) => { calls.push(['level', a]); return { level: a.level }; },
       'play.stop': () => { calls.push(['stop']); return null; },
     },
   });
@@ -121,4 +122,37 @@ test('createPlugin defaults to api 1.0, so a 1.0 plugin is unchanged', async () 
   const rig = createPlugin({ id: 'com.example.x', version: '1.0.0', channel: host.channel });
   await rig.start();
   assert.equal(host.sent[0].api, '1.0');
+});
+
+test('API 1.3: a note may bring its own fade-in; an older plugin may not', async () => {
+  const { host, calls } = playHost();
+  const rig = createPlugin({ id: 'com.example.hello-play', version: '1.0.0', api: '1.3', channel: host.channel });
+  await rig.start();
+  await rig.play.start();
+  const note = { at: 0, note: 60, vel: 40, dur: 5 };
+  await rig.play.notes([{ ...note, fade: 4 }, { ...note, note: 62, place: 1, fade: 0 }]);
+  assert.deepEqual(calls.at(-1)[1].events.map((e) => e.fade), [4, 0]);
+  for (const fade of [-1, 8.1, '2', null, NaN]) {
+    await assert.rejects(rig.play.notes([{ ...note, fade }]), (e) => e.code === 'invalid' && /fade is 0 to 8/.test(e.message));
+  }
+  assert.equal(checkPlayEvents([{ ...note, fade: 2 }]), null);
+  assert.match(checkPlayEvents([{ ...note, fade: 2 }], '1.2').message, /fade needs plugin API 1\.3/);
+  assert.equal(checkPlayEvents([note], '1.1'), null);
+});
+
+test('API 1.3: play.level moves the level of the plugin\'s own notes; checked here first', async () => {
+  const { host, calls } = playHost();
+  const rig = createPlugin({ id: 'com.example.hello-play', version: '1.0.0', api: '1.3', channel: host.channel });
+  await rig.start();
+  await rig.play.start();
+  assert.deepEqual(await rig.play.level({ level: 0.3, secs: 20, place: 2, cut: 2500 }), { level: 0.3 });
+  assert.deepEqual(calls.at(-1), ['level', { level: 0.3, secs: 20, place: 2, cut: 2500 }]);
+  const n = host.sent.length;
+  const ok = { level: 1, secs: 1 };
+  for (const a of [{}, null, { ...ok, level: 1.6 }, { ...ok, level: -1 }, { ...ok, secs: 0.01 }, { ...ok, secs: 61 },
+    { ...ok, place: 16 }, { ...ok, cut: 500 }, { ...ok, level: NaN }]) {
+    await assert.rejects(rig.play.level(a), (e) => e.code === 'invalid', JSON.stringify(a));
+  }
+  assert.equal(host.sent.length, n);
+  assert.match(checkPlayLevel(ok, '1.2').message, /needs plugin API 1\.3/);
 });

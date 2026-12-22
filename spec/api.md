@@ -1,11 +1,12 @@
-# Worship Rig plugin API 1.2
+# Worship Rig plugin API 1.3
 
-Status: **1.2**, for Worship Rig 2.3. **1.2 adds two permissions to 1.1:** `window` (an integration may have a window of
+Status: **1.3**, for Worship Rig 2.4. **1.3 adds to 1.2's `play` permission** (§9.5): a note's own fade-in, `fade` in
+`play.notes`, and `play.level`, the level of your own notes. **1.2** (Rig 2.3) **added two permissions to 1.1:** `window` (an integration may have a window of
 its own: §9.8) and `sounds` (an integration may play recordings, its own and ones the user adds: §9.9). **1.1** (Rig 2.2) **added three to 1.0:** `play` (an integration may play notes on
 the user's own instruments, within Rig's caps: §9.5), `panel` (an importer or an integration may add a tab to
 Perform's sidebar, which Rig draws from the plugin's description: §9.6) and `setlist` (an integration may build
-setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0 or 1.1
-plugin runs on a 1.2 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence:
+setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0, 1.1 or 1.2
+plugin runs on a 1.3 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence:
 MIT (this file, the schemas and the SDK).
 
 This is the contract between Worship Rig ("Rig", "the host") and a plugin. The machine-readable parts are
@@ -112,7 +113,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 | `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
-| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package, `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
+| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -392,6 +393,7 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `play.start` | plugin → host | integration | `play` (API 1.1) |
 | `play.notes` | plugin → host | integration | `play` (API 1.1) |
 | `play.stop` | plugin → host | integration | `play` (API 1.1) |
+| `play.level` | plugin → host | integration (API 1.3) | `play` |
 | `setlist.set` | plugin → host | integration (API 1.1) | `setlist` |
 | `setlist.undo` | plugin → host | integration (API 1.1) | `setlist` |
 | `window.open` | plugin → host | integration (API 1.2) | `window` |
@@ -596,11 +598,11 @@ with its own engine. A plugin never makes a sound itself and never touches a fad
 every cap below; your plugin can't change one.
 
 - **`play.start {}`** → `{now: 0, caps}`. Opens a play session. `caps` are the numbers below, and `places`: `true`
-  when notes can be aimed at one place (Rig on the Mac). Times in `play.notes`
+  when notes can be aimed at one place (Rig on the Mac), and `level` (Rig 2.4): `true` when `play.level` works. Times in `play.notes`
   are **session seconds**: 0 is the moment this call was answered, on Rig's clock. Refused with `busy` while another
   plugin is playing, or within 2 s of the player's last note (unless the user turned on "Keep playing quietly while I
   play" for your plugin). Calling it again while open answers `{now}` (the session's time now).
-- **`play.notes {events}`** → `{now, queued}`. `events` is a list of 1–64 `{at, note, vel, dur}`:
+- **`play.notes {events}`** → `{now, queued}`. `events` is a list of 1–64 `{at, note, vel, dur, place?, fade?}`:
   - `at`: session seconds, at most **10 s** ahead of now. Up to 1 s late plays at once; later is `invalid`.
   - `note`: a whole number from **21 to 108** (an 88-key piano). It is a physical note, as a keyboard plays it: the
     song's Easy Transpose and Perform's transpose apply, and it sounds on **every place of the current song whose key
@@ -616,10 +618,30 @@ every cap below; your plugin can't change one.
     a muted place is not skipped: the note plays there at the place's muted level (silent while it stays muted).
     After a song switch, `place` means the new song's place. Without `place`, a note plays as described above. When `play.start`'s `caps.places` is `false` (an engine that can't aim at one place),
     a note with `place` is skipped, never played on every place. Rig's caps count every note, aimed or not.
+  - `fade` (optional, **API 1.3**, Rig 2.4): **0 to 8** seconds. The note rises from silence to its level over this long
+    (an equal-power curve, on top of the sound's own attack), so a voice can enter without being noticed. It takes the
+    place of the player's own **Fade in** for that place (Edit › instrument › Advanced), for this note only; `0` means no
+    fade, and without `fade` the place's own applies. It shapes **sampled** sounds; a synth or organ plays the note with its
+    own attack. A note released while it fades in (a `dur` shorter than its `fade`, a stop) leaves from the level it had
+    reached. On a place set to one note at a time, only the first note of a held line fades in. `caps.fadeMax` is the
+    longest. The manifest must say `"api": "1.3"`: Rig refuses `fade` (`invalid`) from an older one.
   - Rig also refuses a call that would make more than **12 note-ons in any one second** (session time), more than
     **16 notes sounding at once**, or more than **256 notes waiting** (`rate-limited`, which counts toward the §12
     suspension). A refused call queues **nothing**: it's all or nothing.
   - `stopped` when no session is open (call `play.start`).
+- **`play.level {place?, level, secs, cut?}`** → `{level}` (**API 1.3**, Rig 2.4). Moves the level of **your own notes**, the
+  held ones included, from where it is now to `level` over `secs`: a swell or a retreat without new notes.
+  - `level`: **0 to 1.5**, 1 = as played. `secs`: **0.05 to 60**. The way there is smooth (it starts and ends gently), and
+    new notes start at the level of now. A second call goes on from wherever the first one had got to.
+  - `place` (optional): one place, 0 to 15; without it, all of them.
+  - `cut` (optional): a low-pass on the same notes, **1000 to 20000** Hz (12 dB an octave; 20000 = open), moved over the
+    same `secs`, so a swell can open up as it grows. Without it the cut stays as it is.
+  - It never touches the player's notes on the same place, nor the place's own level. A key the player presses while
+    your note holds it becomes the player's: up to its full level at once, out of your reach. The velocity rules
+    (96 at most, 40 while the player plays) apply as before; the level comes on top.
+  - It is back at 1, and the cut open, when the session ends (for whatever reason) and at a song switch. Notes that are
+    ringing out keep the level they have. Rig never saves it.
+  - `stopped` without a session; `failed` when `caps.level` is `false`.
 - **`play.stop {}`** → `null`. Ends the session and releases every note it started (each instrument's own release
   rings out). Nothing queued plays.
 - **Rig ends the session itself**, releases every note your plugin started and sends **`play.stopped {reason}`**:
@@ -627,13 +649,17 @@ every cap below; your plugin can't change one.
     This is the default. If the user turned on **"Keep playing quietly while I play"** for your plugin (Settings ›
     Plugins), the session goes on instead: a note that starts while the player plays (within 4 s of their last note)
     is played at velocity 40 at most, and you get **`play.player {playing}`** when they start and stop;
-  - `panic`: PANIC;
+  - `panic`: PANIC (also without an open session, see below);
   - `fade` (from Rig 2.3): the user pressed Fade out. Your sounding notes fade away with everything else, and
     `play.start` answers `busy` until it is over. As after `panic`, stay stopped until the user starts you again;
   - `audio`: the audio engine restarted;
   - `page`: Rig's window reloaded.
   Pause all plugins, Stop, Disable, Remove, an update, a revocation or a crash end the plugin's run, and every note it
   started with it (no event: the plugin is stopping). Safe start (⌥ at launch) starts no plugin.
+- **PANIC and Fade out reach you without a session too** (from Rig 2.4). Once your plugin has had a session in this run,
+  it gets `play.stopped {reason: "panic"}` or `{reason: "fade"}` whether or not one is open now, so a plugin that waits
+  for the player to finish knows not to start again by itself. Go on when the user asks for it (a panel button, an
+  export). A reload of Rig's window (`page`) is told the same way.
 - **A song switch** releases every note, drops every note still waiting to start, and keeps the session: you get
   **`play.released {reason: "song"}`**; queue the next notes (they play on the new song's sounds).
 - **A session may stay open with nothing to play** for as long as you like (waiting for quiet after the player
@@ -821,7 +847,7 @@ loops and mixes them itself; your page never gets the audio data or a path, only
 song, through its master: master level, Fade out, the recorder and the meter all apply. A song's own effects don't, but
 for the Room share you ask for.
 
-**In the package.** The manifest's optional `sounds` lists 1 to 32 of them:
+**In the package.** The manifest's optional `sounds` lists 1 to 32 of them (1 to 64 with `"api": "1.3"`, Rig 2.4):
 
 ```json
 "sounds": [
@@ -904,7 +930,7 @@ Files are read as they play, so a sound starts a moment after the call (about 0.
 | `panel.shown` | `{shown}` | Your panel was shown or hidden; also once at the start of each run (API 1.1) |
 | `net.ws.message` | `{sock, text}` | A WebSocket message arrived (integrations) |
 | `net.ws.closed` | `{sock}` | A WebSocket closed (integrations) |
-| `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `fade` (Rig 2.3), `audio`, `page` (API 1.1, §9.5) |
+| `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `fade` (Rig 2.3), `audio`, `page` (API 1.1, §9.5). From Rig 2.4 `panic`, `fade` and `page` come without an open session too, once you have had one in this run |
 | `play.released` | `{reason}` | Rig released your notes and the session goes on: `song` (API 1.1) |
 | `play.player` | `{playing}` | The player started or stopped playing, with "Keep playing quietly while I play" on (API 1.1) |
 | `window.opened` | none | Your window's page has loaded (API 1.2, §9.8) |
@@ -969,6 +995,7 @@ This is 1.0's set and 1.2's `refused`: later minors may add codes, so treat one 
 | `convert` (importers) | 2 running and 16 waiting a run, 120 s each |
 | `play.notes` (API 1.1) | 4 a second, burst 8; each call 1–64 events (§9.5 has the note caps) |
 | `play.start`, `play.stop` (API 1.1) | 2 a second, burst 4 (together) |
+| `play.level` (API 1.3) | 2 a second, burst 4 |
 | An importer run | `quotaGB` bytes, 2000 files (folders and conversions count), the 25 GB free-disk floor, a 10-minute scan, an hour per `importer.import` call, 600 s idle |
 | `rig.act` (integrations) | 10 a second; PANIC its own 5 a second; heavy library operations 2 a second, burst 4 |
 | `rig.get` (integrations) | 2 a second |
@@ -1110,6 +1137,9 @@ tokens and trust.
   and the `sounds.*` events (the same rules as for `window` below). A manifest that asks for `window` must say `"api": "1.2"` (Rig refuses
   `window` in an older one) and should say `"minRig": "2.3.0"` (`rigp validate` requires it). With the SDK, pass
   `api: '1.2'` to `createPlugin()`.
+- **1.3** (Rig 2.4) adds `fade` to `play.notes` events (§9.5) and `play.level`; `play.start`'s `caps` gain
+  `fadeMax`, `level` and `levelMax`. A plugin that uses them must say `"api": "1.3"` and `"minRig": "2.4.0"` (`rigp validate` requires the two together). With the SDK, pass
+  `api: '1.3'` to `createPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 
