@@ -1,7 +1,11 @@
-# Worship Rig plugin API 1.0
+# Worship Rig plugin API 1.1
 
-Status: **1.0**, for Worship Rig 2.0. Importers and content packs are final. **Integrations are a draft**: Rig runs them
-from 2.1, and their methods may still change before then. Licence: MIT (this file, the schemas and the SDK).
+Status: **1.1**, for Worship Rig 2.2. **1.1 adds three permissions to 1.0:** `play` (an integration may play notes on
+the user's own instruments, within Rig's caps: §9.5), `panel` (an importer or an integration may add a tab to
+Perform's sidebar, which Rig draws from the plugin's description: §9.6) and `setlist` (an integration may build
+setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0 plugin
+runs on a 1.1 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence:
+MIT (this file, the schemas and the SDK).
 
 This is the contract between Worship Rig ("Rig", "the host") and a plugin. The machine-readable parts are
 [`manifest.schema.json`](manifest.schema.json) and [`messages.schema.json`](messages.schema.json) (JSON Schema
@@ -105,6 +109,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `importer` | importers | `{ "outputs": [...] }`: what the importer produces, any of `samples`, `pads`, `patches`; each must also be in `permissions.write` |
 | `integration` | integrations | `{ "keepPlayingOnDisconnect": true }` (optional field): Rig stays where it is if your outside app drops |
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
+| `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -179,6 +184,8 @@ characters or combining marks.
   lines ignored, spaces around the name and value trimmed); a value that reads as a number is stored as a number,
   anything else as a string. A `number` with `off: true` has an Off switch, which stores `null`.
 - When the user changes settings while you run, you get the event `settings.changed` with the whole new object.
+- With the `panel` permission (API 1.1), a plugin may write its own settings too, with `settings.set` (§9.6), except
+  `lan-host` and `secret` fields and a field a `net` entry names. You get `settings.changed` the same way.
 
 ### 5.3 settingsVersion migration
 
@@ -355,6 +362,9 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `storage.set` | plugin → host | all | — |
 | `status.set` | plugin → host | all | — |
 | `ui.notify` | plugin → host | all | `notify` |
+| `panel.set` | plugin → host | importer, integration | `panel` (API 1.1) |
+| `panel.update` | plugin → host | importer, integration | `panel` (API 1.1) |
+| `settings.set` | plugin → host | importer, integration | `panel` (API 1.1) |
 | `fs.list` | plugin → host | importer | `read` |
 | `fs.stat` | plugin → host | importer | `read` |
 | `fs.open` | plugin → host | importer | `read` |
@@ -376,6 +386,11 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `net.ws.close` | plugin → host | integration | `net` |
 | `net.http` | plugin → host | integration | `net` |
 | `action.invoke` | host → plugin | integration | `exports` |
+| `play.start` | plugin → host | integration | `play` (API 1.1) |
+| `play.notes` | plugin → host | integration | `play` (API 1.1) |
+| `play.stop` | plugin → host | integration | `play` (API 1.1) |
+| `setlist.set` | plugin → host | integration (API 1.1) | `setlist` |
+| `setlist.undo` | plugin → host | integration (API 1.1) | `setlist` |
 
 A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
 
@@ -550,6 +565,179 @@ and must leave Rig's free-disk floor (**25 GB**) free from the first write on. T
   `PUT` or `DELETE`.
 - Rig calls **`action.invoke {name, args?}`** when the user fires one of your `exports` from a pedal or MIDI Learn.
 
+Topic values (each `null` when there is nothing to say, for example no current song):
+
+| Topic | Value |
+|---|---|
+| `song` | `{id, name, key, playKey, tempo, timeSig, index, cued, places}`. `key` is the key the song sounds in, `playKey` the key the player's hands use (they differ under Easy Transpose); key names are `C Db D Eb E F F# G Ab A Bb B`, minor `Cm C#m Dm Ebm Em Fm F#m Gm G#m Am Bbm Bm`. `index` is the song's place in the set list, `cued` the id of a cued song. `places` (Rig 2.2) lists the song's filled places, in order: `[{place, name, kind, group, muted}]`, `place` the index you aim `play.notes` at (0-based; Rig's Edit view counts from 1), `name` the sound's name as Perform shows it, `kind` one word: `piano`, `keys`, `organ`, `pad`, `synth`, `lead`, `bells`, `guitar`, `bass`, `strings`, `choir`, `drone` or `other` (more words may come: treat one you don't know as `other`), `group` the sound picker's group (may be empty), `muted` whether the place is muted (notes aimed at it still play, at its muted level) |
+| `setlist` | `{id, name, index, songs: [{id, name, key, tempo}], more}` |
+| `snapshot` | `{songId, n, count}` (`n` 0-based, `null` when none plays) |
+| `transport` | `{click: {on, counting, available}, tempo, timeSig}` |
+| `lock` | `{locked}` |
+| `library.index` | `{songs: [{id, name, key, tempo}], more}` |
+| `library.charts` | `{id, name, chart: {text, format?, key?} \| null, truncated}` |
+
+### 9.5 Playing notes (API 1.1, Rig 2.2)
+
+With the `play` permission an integration decides **which notes, when**; Rig plays them on the user's own instruments,
+with its own engine. A plugin never makes a sound itself and never touches a fader, a sound or a song. Rig enforces
+every cap below; your plugin can't change one.
+
+- **`play.start {}`** → `{now: 0, caps}`. Opens a play session. `caps` are the numbers below, and `places`: `true`
+  when notes can be aimed at one place (Rig on the Mac). Times in `play.notes`
+  are **session seconds**: 0 is the moment this call was answered, on Rig's clock. Refused with `busy` while another
+  plugin is playing, or within 2 s of the player's last note (unless the user turned on "Keep playing quietly while I
+  play" for your plugin). Calling it again while open answers `{now}` (the session's time now).
+- **`play.notes {events}`** → `{now, queued}`. `events` is a list of 1–64 `{at, note, vel, dur}`:
+  - `at`: session seconds, at most **10 s** ahead of now. Up to 1 s late plays at once; later is `invalid`.
+  - `note`: a whole number from **21 to 108** (an 88-key piano). It is a physical note, as a keyboard plays it: the
+    song's Easy Transpose and Perform's transpose apply, and it sounds on **every place of the current song whose key
+    range covers it**. (On the Mac, a place filtered to one of the player's keyboards or to a MIDI channel doesn't
+    play plugin notes.) Read the `song` topic's `playKey` to play in the key the player's hands use.
+  - `vel`: a whole number from 1 to **96** (Rig's velocity ceiling).
+  - `dur`: **0.05 to 60** seconds. A note already sounding from your plugin on the same place (or with no place) is
+    struck again; it is released when its last note ends.
+  - `place` (optional): a whole number from **0 to 15**, one of the current song's places (the `song` topic's
+    `places[].place`). The note then sounds on **that place only**: its key range and its keyboard / channel filter
+    don't apply (you chose the place), its octave, transpose, touch, mono, sustain and level do, and so does the
+    song's Easy Transpose. A note aimed at a place that is empty or that the song doesn't have is skipped (no error);
+    a muted place is not skipped: the note plays there at the place's muted level (silent while it stays muted).
+    After a song switch, `place` means the new song's place. Without `place`, a note plays as described above. When `play.start`'s `caps.places` is `false` (an engine that can't aim at one place),
+    a note with `place` is skipped, never played on every place. Rig's caps count every note, aimed or not.
+  - Rig also refuses a call that would make more than **12 note-ons in any one second** (session time), more than
+    **16 notes sounding at once**, or more than **256 notes waiting** (`rate-limited`, which counts toward the §12
+    suspension). A refused call queues **nothing**: it's all or nothing.
+  - `stopped` when no session is open (call `play.start`).
+- **`play.stop {}`** → `null`. Ends the session and releases every note it started (each instrument's own release
+  rings out). Nothing queued plays.
+- **Rig ends the session itself**, releases every note your plugin started and sends **`play.stopped {reason}`**:
+  - `player`: the player played a note (a key, a MIDI note or an on-screen key; not a pedal or a learned button).
+    This is the default. If the user turned on **"Keep playing quietly while I play"** for your plugin (Settings ›
+    Plugins), the session goes on instead: a note that starts while the player plays (within 4 s of their last note)
+    is played at velocity 40 at most, and you get **`play.player {playing}`** when they start and stop;
+  - `panic`: PANIC;
+  - `audio`: the audio engine restarted;
+  - `page`: Rig's window reloaded.
+  Pause all plugins, Stop, Disable, Remove, an update, a revocation or a crash end the plugin's run, and every note it
+  started with it (no event: the plugin is stopping). Safe start (⌥ at launch) starts no plugin.
+- **A song switch** releases every note, drops every note still waiting to start, and keeps the session: you get
+  **`play.released {reason: "song"}`**; queue the next notes (they play on the new song's sounds).
+- **A session may stay open with nothing to play** for as long as you like (waiting for quiet after the player
+  played, a long rest): Rig doesn't close an idle session or count it against you.
+- With **"Keep playing quietly while I play"** on, `play.start` isn't refused while the player plays; your notes are
+  capped instead.
+- **Timing**: plugin pages aren't throttled while hidden, but timers always jitter: queue notes ahead (up to 10 s) and
+  work out times from `now` (each answer's, or the SDK's `rig.play.now()`), not by counting timer ticks.
+- Nothing far ahead is queued in the engine: Rig hands each note over a moment (about 0.12 s) before it is due, so a
+  stop is immediate. Plugin notes keep the audio awake like any note.
+
+### 9.6 A panel in Perform's sidebar (API 1.1, Rig 2.2)
+
+With the `panel` permission and a `panel` block in the manifest (`"panel": { "title": "Ambient" }`), an importer or an
+integration gets its own tab in Perform's sidebar, beside Drone, Setlist, Notes, Click and Chart. The plugin never
+draws: it sends a small JSON description of controls, and Rig draws them with its own sidebar components (its themes,
+44 px touch targets, Perform Lock rules and VoiceOver labels) and sends the user's input back. The panel is a view of
+the plugin's state: Rig keeps item values only to redraw them, and the plugin is the source of truth.
+
+- **`panel.set {items}`** → `null`. Replaces the whole panel. `items` is a list of at most **48 items**, the buttons
+  and toggles inside rows counted too (`too-large` past it). Each run starts with no panel: after a restart, send
+  `panel.set` again.
+- **`panel.update {id, props}`** → `null`. Changes props of one item (`value`, `label`, `disabled`, `pressed`, `text`,
+  `options`…). `props` may hold any prop of that item's type except `type`, `id` and `items` (update a row's buttons
+  and toggles by their own ids). The changed item must still be valid, or nothing changes (`invalid`). An unknown
+  `id`, or no `panel.set` yet in this run, is `invalid`.
+- Both are all or nothing: one bad item refuses the whole call and the panel stays as it was. Errors: `invalid`,
+  `too-large` (over 48 items), `rate-limited` (§12), `no-permission`, `stopped` (the plugin is being stopped).
+- **`settings.set {values}`** → `null`. Writes some of the plugin's own settings (§5), so a panel's toggles and
+  choices and the Settings › Plugins form stay one source of truth. Needs the `panel` permission (else
+  `no-permission`). `values` is `{key: value, …}` with 1–32 keys, each one the manifest declares in `settings`; each
+  value is checked against its field's type, choices and min / max exactly as the Settings form checks it, and `null`
+  clears a field that isn't required. An unknown key or a bad value is `invalid`, and nothing is stored (all or
+  nothing). Never writable, refused with `invalid` and a message saying why: a field a `net` entry names
+  (`$setting:<key>`) or a `lan-host` field (it would move the plugin's network grant), and a `secret` field (a secret
+  is typed by the user, in Settings). Rig stores the values, redraws the Settings form if it's open, then sends the
+  usual `settings.changed` (§10) with the whole new object.
+
+**Items.** Every item is `{type, id?, …}`. `id` is 1–32 characters of `a-z`, `0-9`, `_` and `-`, unique in the whole
+panel (rows included). It is required on an item that sends input and optional on the others (give one to
+`panel.update` it). An unknown `type`, or a field that isn't in the table for its type, is `invalid`.
+
+| Type | Props | Input sent |
+|---|---|---|
+| `heading` | `text` | — |
+| `text` | `text`, `tone?`: `"plain"` \| `"muted"` \| `"warn"` | — |
+| `button` | `id`, `label`, `style?`: `"primary"` \| `"plain"`, `pressed?` (a toggle look), `disabled?` | `{id}` |
+| `toggle` | `id`, `label`, `value` (a boolean), `disabled?` | `{id, value}` |
+| `choice` | `id`, `label?`, `options`: `[{value, label}]` (2–24), `value`, `disabled?` | `{id, value}` |
+| `slider` | `id`, `label`, `min`, `max`, `step?`, `value`, `valueText?`, `disabled?` | `{id, value}` |
+| `row` | `items`: 1–4 buttons or toggles, side by side | — |
+| `status` | `text`: one live line, announced politely | — |
+
+- **Strings** are plain text, never HTML. Rig cleans them like other display text (§4.3) and cuts a long one to
+  length with "…" rather than refusing it: a `label` at **40** characters, `text` at **200**, an option `label` at
+  **24**, `valueText` at **40**. A required string (`text`, a `label` without `?`, an option `label`) that is empty
+  after cleaning is `invalid`. Booleans are JSON `true` / `false`.
+- **`choice`**: an option's `value` is a string of 1–64 characters or a finite number, unique within the item. The
+  item's `value` is one of them, or `null` (nothing picked). Up to 5 options draw as segmented buttons; more draw as
+  the sidebar's own list.
+- **`slider`**: finite `min` < `max`; `step` > 0 (without one, any value). A `value` outside `min`…`max` is clamped.
+  `valueText` (e.g. `"40 %"`) is the value as people should read it.
+- **`row`**: only buttons and toggles, at most 4; a row can't hold a row.
+
+**Events** (ordinary events, §10):
+
+- **`panel.input {id, value?}`**: the user used a control. A button sends `{id}`, a toggle `{id, value}` (its new
+  boolean), a choice `{id, value}` (an option's value), a slider `{id, value}` (a number: at most 20 a second while it
+  moves, and the final value always). Rig draws the user's change at once (the toggle flips, the slider stays where it
+  was let go) and keeps it for redraws; confirm or correct it with `panel.update`. Rig drops input over 30 a second.
+- **`panel.shown {shown}`**: the panel became visible or hidden (the tab switched, the sidebar folded, Perform left),
+  and once at the start of each run, after `welcome`. You may skip updates while it's hidden: Rig keeps the last
+  state and redraws it when shown.
+
+**Where and how Rig shows it:**
+
+- Each enabled plugin with a `panel` is a sidebar module, in the same customize list as Rig's own (the ⋯ popover and
+  Settings › Perform layout). A new plugin panel is added shown, at the end, the first time; after that the user's
+  choice is kept. The tab's body starts with a small header line naming the plugin ("*Name* · plugin"), so it's clear
+  the panel is the plugin's, not Rig's.
+- The Mac app only (where plugins run). In Rig 2.2 the panel isn't on the iPad app or the phone or laptop remote.
+- While the plugin isn't running (stopped, paused, crashed, safe start), the tab stays and says "*Name* isn't
+  running", with a **Start** button when Settings › Plugins could start it. Disabling or removing the plugin removes
+  the tab (the shown or hidden choice is kept for a reinstall).
+- Under Perform Lock, panel controls need the same hold as Rig's other sidebar controls. They never take Space or Esc
+  from the pedal or PANIC. A panel can't open overlays or popovers, and PANIC stays reachable.
+
+### 9.7 Building setlists (API 1.1, Rig 2.2)
+
+Needs the `setlist` permission (integrations, `"api": "1.1"`, `"minRig": "2.2.0"`). A plugin builds a setlist from
+songs **already in the user's library** and may set those songs' keys, so Rig's set matches a plan made elsewhere
+(a church planning service, a set list app). It never adds, deletes or renames songs, never changes a song's sounds,
+snapshots or notes, never touches a setlist the user made, and never selects a setlist or a song.
+
+- **`setlist.set {name, items, hands?}`** → `{id, created, songs, keys}`.
+  - `name`: 1–60 characters (Rig cleans it like other plugin text). Rig looks for a setlist of this name that **this
+    plugin** made: found, its songs are replaced (Perform stays on the current entry when that song is still there);
+    not found, a new setlist is added at the end of the list. A setlist of that name that the user (or another
+    plugin) made → `busy`, and nothing changes.
+  - `items`: 0–100 of `{song, key?}`. `song` is a library song id (`library.index`, so ask for
+    `"read": ["library.index"]`); an unknown id → `invalid`. The same song may appear twice (a reprise), but not in two
+    keys. `key` is the key the band should hear, a Rig key name (`C Db D Eb E F F# G Ab A Bb B`, minor with `m`:
+    `C#m`, `Bbm`…; the other spelling of the same pitch is accepted, `A#`, `Gb`). A song's major/minor doesn't change:
+    `Em` for a song in G major sets G (the relative key, the same notes).
+  - `hands`: how a key is applied. `"follow"` (default) works like Perform's key grid: the hands move with the key and
+    the song's Easy Transpose amount stays, so a song with no transpose is played in the new key (read from the plan's
+    chart). `"keep"` works like Perform's transpose: the hands stay and Easy Transpose takes up the difference.
+  - The key is the song's own key, as Perform's transpose sets it: it changes the song wherever it is used.
+  - `created`: a new setlist; `songs`: its entries; `keys`: the songs whose key changed.
+  - All or nothing: a refused call changes nothing. Rig shows "<Plugin> built “<name>”" with an **Undo** button.
+- **`setlist.undo {}`** → `{undone}`. Takes this plugin's last `setlist.set` back (one level, until Rig's window
+  reloads): a setlist it made is removed, a replaced one gets its earlier songs, and every key it changed goes back,
+  except what the user changed since. `undone: false` when there is nothing to undo.
+- **Errors:** `invalid`, `too-large` (over 100 items, or a 21st setlist from one plugin), `busy` (the name is someone
+  else's setlist), `locked` (Perform Lock is on), `failed` (the library is read-only), `no-permission`,
+  `rate-limited`, `stopped`.
+- **Rate:** `setlist.set` and `setlist.undo` together, 1 a second, burst 3 (§12).
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -560,8 +748,13 @@ and must leave Rig's free-disk floor (**25 GB**) free from the first write on. T
 | `system.sleep` | none | The Mac is going to sleep |
 | `system.wake` | none | The Mac woke; reconnect anything you hold open |
 | `stop.warning` | `{reason}` | Rig will stop the plugin soon if this goes on (e.g. `rate-limited`, `idle`) |
+| `panel.input` | `{id, value?}` | The user used a control in your panel (API 1.1, §9.6) |
+| `panel.shown` | `{shown}` | Your panel was shown or hidden; also once at the start of each run (API 1.1) |
 | `net.ws.message` | `{sock, text}` | A WebSocket message arrived (integrations) |
 | `net.ws.closed` | `{sock}` | A WebSocket closed (integrations) |
+| `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `audio`, `page` (API 1.1, §9.5) |
+| `play.released` | `{reason}` | Rig released your notes and the session goes on: `song` (API 1.1) |
+| `play.player` | `{playing}` | The player started or stopped playing, with "Keep playing quietly while I play" on (API 1.1) |
 | `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
 
 `state.*` events are sent at once, coalesced to at most 20 a second per topic.
@@ -610,13 +803,19 @@ This is **1.0's set**: later minors may add codes, so treat one you don't know a
 | `status` | `text` ≤ 80 characters |
 | `ui.notify` | 1 per 10 s (burst 1) |
 | `storage` | 10 a second, burst 20; 256 KB in all |
+| `panel.set` (API 1.1) | 2 a second, burst 4; at most 48 items (§9.6) |
+| `panel.update` (API 1.1) | 20 a second, burst 40 |
+| `settings.set` (API 1.1) | 4 a second, burst 8 |
 | `fs` (importers) | 1 MiB `out.write` chunks, 8 waiting; `fs.open` streams: 4 running and 4 waiting, 8 across plugins, 40 new a second (burst 80), 16 MiB a response (§9.3) |
 | `convert` (importers) | 2 running and 16 waiting a run, 120 s each |
+| `play.notes` (API 1.1) | 4 a second, burst 8; each call 1–64 events (§9.5 has the note caps) |
+| `play.start`, `play.stop` (API 1.1) | 2 a second, burst 4 (together) |
 | An importer run | `quotaGB` bytes, 2000 files (folders and conversions count), the 25 GB free-disk floor, a 10-minute scan, an hour per `importer.import` call, 600 s idle |
 | `rig.act` (integrations) | 10 a second; PANIC its own 5 a second; heavy library operations 2 a second, burst 4 |
 | `rig.get` (integrations) | 2 a second |
 | `net.ws` (integrations) | 4 sockets, 50 messages a second; each message must fit in a 64 KiB message |
 | `net.http` (integrations) | 1 a second, 30 a minute, 15 s each |
+| `setlist.set` + `setlist.undo` (API 1.1) | 1 a second, burst 3, together |
 | Your page's own requests (`rig-plugin://`) | the first request for each file, and for `/`, free; others 20 a second, burst 100; 2 file reads at once (§12.1) |
 
 Anything over a limit answers `rate-limited` (or `too-large` for sizes).
@@ -651,6 +850,11 @@ at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also 
 - `storage.get` and `storage.set`: a bucket of 9 a second, burst 18 (Rig's is 10, burst 20). A call past it isn't
   refused: it waits its turn, in call order, and is sent when the bucket allows (still while stopping, so an `onStop`
   handler can save many keys). Its timeout starts when it is sent.
+- `panel.set`, `panel.update` and `settings.set` (API 1.1): buckets of 1.8 a second, burst 3; 18 a second, burst 36;
+  and 3.6 a second, burst 7 (Rig's are 2, burst 4; 20, burst 40; 4, burst 8). A call past one waits its turn the same
+  way. `rig.panel` also checks the items before sending (§9.6), and `rig.setSettings` the shape of `values`, so a
+  mistake fails at once, without a message. (The SDK can't check values against their fields: it doesn't see the
+  manifest. Rig does.)
 - `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
   `rate-limited`. (PL7 decides.)
 
@@ -702,7 +906,10 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `actions` | integration | names from the grantable list in [`permissions.md`](permissions.md#actions) (24 names) |
 | `net` | integration | `[{proto, host, port, scope: "lan" \| "internet"}]` |
 | `exports` | integration | `[{name, label}]`: actions the user can bind to a pedal or MIDI Learn |
+| `panel` | importer, integration | `true`: a tab in Perform's sidebar, with a `panel` block (API 1.1, Rig 2.2; §9.6) |
 | `notify` | importer, integration | `true`: toasts through `ui.notify` |
+| `play` | integration | `true`: play notes on the user's instruments within Rig's caps (API 1.1, Rig 2.2; §9.5) |
+| `setlist` | integration (API 1.1) | `true`: build setlists from library songs and set their keys (§9.7) |
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
@@ -721,7 +928,13 @@ tokens and trust.
   is refused at install ("Needs Worship Rig x.y").
 - Additions (a method, an optional field, an event, an error code) bump the minor. Removals and changes bump the
   major, and Rig keeps the old major working for about a year.
+- **1.1** (Rig 2.2) adds the `panel` permission and manifest block, `panel.set` / `panel.update` and the `panel.*`
+  events. A manifest that asks for `panel` must say `"api": "1.1"` (Rig refuses `panel` in a 1.0 manifest) and should
+  say `"minRig": "2.2.0"` (`rigp validate` requires it). With the SDK, pass `api: '1.1'` to `createPlugin()`.
 - `rig.info` lists the methods the host has, so you can check before you call something new.
+- **1.1** (Rig 2.2) adds the `play` permission, `play.start` / `play.notes` / `play.stop` and the `play.*` events.
+  A manifest that asks for `play` must say `"api": "1.1"` (Rig refuses `play` in a 1.0 manifest) and should say
+  `"minRig": "2.2.0"` (`rigp validate` requires it). With the SDK, pass `api: '1.1'` to `new RigPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 
@@ -840,14 +1053,48 @@ fetched by the daily update check:
   pinned key.
 - `seq` only goes up. Rig keeps the highest `seq` it has accepted and ignores a catalogue with a lower one, so an old
   signed file can't be replayed to hide a revocation.
-- `generated` is an ISO 8601 UTC time. `plugins` holds one entry per id, sorted by id: the newest version.
+- `generated` is an ISO 8601 UTC time. `plugins` holds one entry per id, sorted by id. Its own `version`, `minRig`,
+  `description`, `zip` and `permissionsSummary` are one release: the newest, unless `newer` (below) holds later ones.
   `permissionsSummary` (optional) is a few short lines for the list; Rig still shows the full permission sheet (§13)
   before it enables anything.
 - `zip.url` is an HTTPS download, a release asset of the plugin's own repository, named `<id>-<version>.zip`. Rig
   checks `size` and `sha256` before it opens the zip, then checks `SIGNATURE.json` as for any signed plugin.
 - `revoked` lists versions Rig must not install, and stops and disables when installed (`stop.reason` `revoked`). A
-  revoked version is never in `plugins`.
-- The tools: `rigp catalogue add --index <index.json> --key <pem> --zip <zip> --url <url>` adds or updates an entry
-  from a signed zip (and refuses a downgrade, changed bytes under the same version, or a revoked version);
-  `rigp catalogue revoke … --id <id> --version <v>` adds a revocation; `rigp catalogue sign` re-signs. Each bumps
-  `seq` by one, sets `generated` and signs. `rigp catalogue verify <index.json>` checks one.
+  revoked version is never in `plugins`, nor in an entry's `newer`.
+- The tools: `rigp catalogue add --index <index.json> --key <pem> --zip <zip> --url <url>` adds a release from a signed
+  zip, in the entry or its `newer` (§19.1), and refuses a downgrade, changed bytes under the same version, or a revoked
+  version. `rigp catalogue revoke … --id <id> --version <v>` adds a revocation; `rigp catalogue sign` re-signs. Each
+  bumps `seq` by one, sets `generated` and signs. `rigp catalogue verify <index.json>` checks one.
+
+### 19.1 Releases for later Rigs: `newer` (from Rig 2.2)
+
+When a plugin's next version needs a later Rig, people on the earlier Rig should still be able to install the last
+version that runs there. So an entry may hold later releases beside its own:
+
+```json
+{ "id": "com.example.stage", "name": "Stage", "version": "1.0.1", "minRig": "2.1.0", "description": "…",
+  "kind": "integration", "zip": { "url": "…/com.example.stage-1.0.1.zip", "sha256": "<hex>", "size": 41234 },
+  "permissionsSummary": ["…"],
+  "newer": [
+    { "version": "1.1.0", "minRig": "2.2.0", "description": "…",
+      "zip": { "url": "…/com.example.stage-1.1.0.zip", "sha256": "<hex>", "size": 43210 },
+      "permissionsSummary": ["…"] } ] }
+```
+
+- The entry's own fields are the release for the earliest Rig. **Rig 2.1 reads only those**: it ignores fields it
+  doesn't know, `newer` included (the signature covers it all the same).
+- Each release in `newer` has `version`, `minRig` and `zip`, by the same rules as the entry's, and optionally
+  `description` (without one, the entry's) and `permissionsSummary` (without one, none is shown). `id`, `name` and
+  `kind` are the entry's.
+- At most 8 releases. Each `version` is above the entry's, by semver precedence, and listed once. The tools also write
+  them in order, with both `version` and `minRig` going up from the entry through the list, so each release is the
+  newest one for some Rig; `rigp catalogue verify` checks that.
+- **Rig 2.2 and later pick, per plugin**, the highest version that isn't revoked and whose `minRig` they meet, among
+  the entry's own release and `newer`. What Available shows, updates, installs and the download checks all use that
+  release. When none fits, Available says which Rig the plugin needs: the lowest `minRig` listed.
+- A malformed `newer` makes the whole catalogue invalid, as any malformed entry does.
+- `rigp catalogue add` puts a release where it belongs. It takes the place of every older version that needs the same
+  Rig or a later one; an older version for earlier Rigs stays. So 1.1.0 for Rig 2.2.0 goes in `newer` beside 1.0.1 for
+  Rig 2.1.0, and a later 1.0.2 for Rig 2.1.0 replaces 1.0.1. A version is refused as a downgrade when a newer one listed
+  runs on every Rig it does. `rigp catalogue revoke` takes the version out; if it was the entry's own, the next release
+  becomes the entry.

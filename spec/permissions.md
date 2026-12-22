@@ -1,4 +1,4 @@
-# Permissions (API 1.0)
+# Permissions (API 1.1)
 
 A plugin lists what it needs in `manifest.json` → `permissions`. At install, Rig shows each one in plain words on the
 **permission sheet** and grants nothing more. Every check runs in Rig (in Swift for files, network, sizes and rates;
@@ -203,6 +203,34 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 
 - Actions the user can bind to a pedal or MIDI Learn. Rig calls `action.invoke {name}` when one fires.
 
+### `play`
+
+```json
+"play": true
+```
+
+- API 1.1, Rig 2.2, integrations only (the manifest must say `"api": "1.1"`). Plays notes on the user's own
+  instruments through Rig's engine: the plugin decides which notes and when, Rig makes the sound. It never changes a
+  sound, a fader, a song or a setting.
+- Rig enforces every cap (api.md §9.5): 1–64 events a call, at most 10 s ahead, notes 21–108, velocity at most 96,
+  0.05–60 s long, 12 note-ons a second, 16 notes at once, 256 waiting.
+- It stops, and every note it started is released, when the player plays a note, on PANIC, Pause all plugins, the
+  plugin's Stop, Disable, Remove, update, revocation or crash, an audio restart, and a reload of Rig's window. A song
+  switch releases its notes. The user may turn on **"Keep playing quietly while I play"** for one plugin in Settings ›
+  Plugins: then the player's notes don't stop it, and notes that start while the player plays are played quietly
+  (velocity 40 at most). PANIC and Pause all plugins always stop it.
+
+### `setlist`
+
+```json
+"setlist": true
+```
+
+- API 1.1, Rig 2.2, integrations only (the manifest must say `"api": "1.1"`). Builds setlists from songs already in
+  the user's library and sets those songs' keys (api.md §9.7). It never adds, deletes or renames songs, never changes
+  a song's sounds, snapshots or notes, and never touches a setlist the user made. A key it sets is the song's own key,
+  as Perform's transpose sets it. Every build can be undone (Rig's toast, or `setlist.undo`).
+
 ## Both code kinds
 
 ### `notify`
@@ -213,6 +241,28 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 
 - Toasts in Rig through `ui.notify`, at most one per 10 s (a bucket of 1, refilled at 0.1 a second; the SDK refuses
   an extra one locally with `rate-limited`).
+
+### `panel`
+
+```json
+"panel": true
+```
+
+- API 1.1, Rig 2.2, importers and integrations (the manifest must say `"api": "1.1"`, and should say
+  `"minRig": "2.2.0"`). Needs a `panel` block beside `permissions`, `"panel": { "title": "Ambient" }`: `title` is the
+  tab's label, 1–12 characters of display text. A content pack runs no code, so it can't ask. Rig refuses a `panel`
+  block without the permission, and the permission without a block.
+- Adds a tab to Perform's sidebar, in the Mac app. The plugin describes its controls (headings, text, buttons,
+  toggles, choices, sliders, rows and a status line; at most 48) with `panel.set` and `panel.update`, and Rig draws
+  them with its own components and sends the user's input back as `panel.input` (api.md §9.6). A plugin never draws
+  in Rig's window, can't open overlays or popovers, and can't cover PANIC. The tab names the plugin, so the panel
+  can't pass for Rig's own.
+- Also lets the plugin write its own settings with `settings.set` (api.md §9.6), so the panel and the Settings ›
+  Plugins form show the same values. Only keys the manifest declares, each checked like the Settings form checks it.
+  Never a field a `net` entry names or a `lan-host` field (that would move the plugin's network grant), and never a
+  `secret` field (a secret is typed by the user, in Settings).
+- Rates: `panel.set` 2 a second, burst 4; `panel.update` 20 a second, burst 40; `settings.set` 4 a second, burst 8.
+  Under Perform Lock, panel controls need the same hold as Rig's other sidebar controls.
 
 ## The permission sheet
 
@@ -235,7 +285,10 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `net`, a `$setting:` host | Connect to the address in its “*Label*” setting (by default *host*), port *N*, … ; with no default: (none until you type one) |
 | `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
 | `exports` | Add “*label*” to MIDI Learn and pedals |
+| `panel` (Rig 2.2) | Add a tab to Perform's sidebar |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
+| `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
+| `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |
 | none | Nothing: it asks for no permissions. |
 | unsigned, Rig 2.0 – 2.1.0 (developer switch only) | Not signed: nobody has reviewed this plugin. |
 | added from a folder (Rig 2.1.1) | Added from a folder: not checked by Worship Rig. Only add plugins you trust. |

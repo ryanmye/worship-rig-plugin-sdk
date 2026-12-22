@@ -92,6 +92,47 @@ test('dry run with an origin remote and an existing catalogue; --repo wins', () 
   assert.equal(readFileSync(join(f.checkout, 'docs', 'site', 'plugins', 'index.json'), 'utf8'), '{"seq": 1}');
 });
 
+test('a release for a later Rig is listed beside the one for this Rig', () => {
+  const f = fixture();
+  const manifest = join(f.repo, 'plugin', 'manifest.json');
+  const index = join(f.checkout, 'docs', 'site', 'plugins', 'index.json');
+  const release = (version, minRig) => {
+    const m = JSON.parse(readFileSync(manifest, 'utf8'));
+    writeFileSync(manifest, JSON.stringify({ ...m, version, minRig }, null, 2));
+    git(f.repo, 'add', 'plugin/manifest.json');
+    git(f.repo, 'commit', '-q', '--allow-empty', '-m', version);
+    const r = run(['--dry-run', '--keep', '--key-id', 'test-rel', '--trust', f.trust, join(f.repo, 'plugin'), f.pem,
+      f.checkout]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const stage = /staging kept: (.+)/.exec(r.stdout)[1];
+    made.push(stage);
+    return { out: r.stdout, staged: join(stage, 'index.json') };
+  };
+  const listed = (p) => JSON.parse(readFileSync(p, 'utf8')).plugins
+    .flatMap((e) => [e, ...(e.newer || [])]).map((x) => `${x.version} ${x.minRig}`);
+  const first = release('2.0.0', '2.1.0');
+  assert.deepEqual(listed(first.staged), ['2.0.0 2.1.0']);
+  // what a real run would have written
+  mkdirSync(join(f.checkout, 'docs', 'site', 'plugins'));
+  const publish = (r) => writeFileSync(index, readFileSync(r.staged));
+  publish(first);
+  const second = release('2.1.0', '2.2.0');
+  assert.deepEqual(listed(second.staged), ['2.0.0 2.1.0', '2.1.0 2.2.0'], 'the entry is still what Rig 2.1 can run');
+  assert.match(second.out, /2\.0\.0 for Rig 2\.1\.0 and later, 2\.1\.0 for Rig 2\.2\.0 and later/);
+  assert.match(second.out, /\(Rig 2\.1 sees only 2\.0\.0\)/);
+  assert.deepEqual(listed(index), ['2.0.0 2.1.0'], 'a dry run leaves the checkout alone');
+  publish(second);
+  const third = release('2.0.1', '2.1.0');
+  assert.deepEqual(listed(third.staged), ['2.0.1 2.1.0', '2.1.0 2.2.0'], 'a fix for Rig 2.1 takes the entry\'s place');
+});
+
+test('--help prints the usage from the header', () => {
+  const r = run(['--help']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /^ *tools\/release-plugin\.sh \[--dry-run\]/);
+  assert.match(r.stderr, /--yes +skip the y\/N question.*\n\nA real run prints the plan.*\n$/);
+});
+
 test('refusals: --trust outside a dry run, a key that is not the pinned one, bad arguments', () => {
   const f = fixture();
   const r = run(['--key-id', 'test-rel', '--trust', f.trust, join(f.repo, 'plugin'), f.pem, f.checkout]);

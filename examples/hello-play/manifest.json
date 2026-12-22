@@ -1,0 +1,18 @@
+{
+  "api": "1.1",
+  "id": "com.example.hello-play",
+  "name": "Hello play",
+  "version": "1.0.0",
+  "author": "Example Author",
+  "description": "Plays a slow broken chord in the current song's key when you press a pedal or MIDI button.",
+  "kind": "integration",
+  "minRig": "2.2.0",
+  "entry": "main.js",
+  "license": "MIT",
+  "permissions": {
+    "read": ["song"],
+    "play": true,
+    "exports": [{ "name": "chord", "label": "Play a broken chord" }]
+  },
+  "integration": {}
+}

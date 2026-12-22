@@ -54,7 +54,15 @@ test('the examples validate', () => {
 const base = MANIFESTS.importer;
 const CHECKS = [
   ['another major API', { api: '2.0' }, /not API 1\.x/],
-  ['a newer minor API', { api: '1.1' }, /needs API 1\.1/],
+  ['a newer minor API', { api: '1.2' }, /needs API 1\.2/],
+  ['play on API 1.0', { kind: 'integration', minRig: '2.2.0', integration: {}, importer: undefined,
+    permissions: { play: true } }, /needs "api": "1\.1"/],
+  ['play below Rig 2.2', { api: '1.1', kind: 'integration', minRig: '2.1.0', integration: {}, importer: undefined,
+    permissions: { play: true } }, /play needs Worship Rig 2\.2\.0/],
+  ['setlist on API 1.0', { kind: 'integration', minRig: '2.2.0', integration: {}, importer: undefined,
+    permissions: { setlist: true } }, /permissions\/setlist: needs "api": "1\.1"/],
+  ['setlist below Rig 2.2', { api: '1.1', kind: 'integration', minRig: '2.1.0', integration: {}, importer: undefined,
+    permissions: { setlist: true } }, /setlist needs Worship Rig 2\.2\.0/],
   ['duplicate setting keys', { settings: [{ key: 'a', type: 'bool', label: 'A' }, { key: 'a', type: 'text', label: 'B' }] },
     /used twice/],
   ['min above max', { settings: [{ key: 'n', type: 'number', label: 'N', min: 5, max: 1 }] }, /min is above max/],

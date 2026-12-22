@@ -4,6 +4,8 @@
 #
 # Release one plugin: sign, pack and verify it, publish the zip as a GitHub release of the plugin's own repository,
 # and add it to the signed catalogue in a worship-rig checkout. The catalogue commit and push are left to you.
+# A release that needs a later Rig than the one listed is added beside it (the entry's `newer`, spec section 19), so
+# people on the earlier Rig keep the release they can run. The run prints which release each Rig gets.
 #
 #   tools/release-plugin.sh [--dry-run] [--repo owner/name] [--key-id rig-2026-a] [--keep]
 #                           <plugin-dir> <private.pem> <worship-rig checkout>
@@ -33,7 +35,7 @@ TRUST=()
 POS=()
 
 die() { echo "release-plugin: $*" >&2; exit 1; }
-usage() { sed -n '8,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '10,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
