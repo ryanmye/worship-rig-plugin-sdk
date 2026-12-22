@@ -636,6 +636,8 @@ every cap below; your plugin can't change one.
     Plugins), the session goes on instead: a note that starts while the player plays (within 4 s of their last note)
     is played at velocity 40 at most, and you get **`play.player {playing}`** when they start and stop;
   - `panic`: PANIC;
+  - `fade` (from Rig 2.3): the user pressed Fade out. Your sounding notes fade away with everything else, and
+    `play.start` answers `busy` until it is over. As after `panic`, stay stopped until the user starts you again;
   - `audio`: the audio engine restarted;
   - `page`: Rig's window reloaded.
   Pause all plugins, Stop, Disable, Remove, an update, a revocation or a crash end the plugin's run, and every note it
@@ -910,7 +912,7 @@ Files are read as they play, so a sound starts a moment after the call (about 0.
 | `panel.shown` | `{shown}` | Your panel was shown or hidden; also once at the start of each run (API 1.1) |
 | `net.ws.message` | `{sock, text}` | A WebSocket message arrived (integrations) |
 | `net.ws.closed` | `{sock}` | A WebSocket closed (integrations) |
-| `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `audio`, `page` (API 1.1, §9.5) |
+| `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `fade` (Rig 2.3), `audio`, `page` (API 1.1, §9.5) |
 | `play.released` | `{reason}` | Rig released your notes and the session goes on: `song` (API 1.1) |
 | `play.player` | `{playing}` | The player started or stopped playing, with "Keep playing quietly while I play" on (API 1.1) |
 | `window.opened` | none | Your window's page has loaded (API 1.2, §9.8) |
