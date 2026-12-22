@@ -87,6 +87,7 @@ export const METHODS = Object.freeze({
   'play.start': 'plugin',
   'play.notes': 'plugin',
   'play.stop': 'plugin',
+  'play.level': 'plugin',
   'window.open': 'plugin',
   'window.close': 'plugin',
   'window.send': 'plugin',
@@ -110,6 +111,7 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
 export const PLAY_CAPS = Object.freeze({
   eventsPerCall: 64, notesPerSecond: 12, maxSounding: 16, velMax: 96, aheadSec: 10, lateSec: 1, durMin: 0.05,
   durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256, placeMax: 15, fadeMax: 8,
+  levelMax: 1.5, levelSecMin: 0.05, levelSecMax: 60, cutMin: 1000, cutMax: 20000,
 });
 
 const PLAY_EVENT_KEYS = ['at', 'note', 'vel', 'dur', 'place', 'fade'];
@@ -144,6 +146,27 @@ export function checkPlayEvents(events, api = API_VERSION) {
       if (!num(e.fade) || e.fade < 0 || e.fade > c.fadeMax) return bad(`fade is 0 to ${c.fadeMax} seconds`);
     }
   }
+  return null;
+}
+
+/**
+ * The checks of `play.level` (API 1.3, spec/api.md §9.5): null when `args` may be sent, else why.
+ * @param {*} a {place?, level, secs, cut?}
+ * @param {string} [api] the plugin's own API version
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkPlayLevel(a, api = API_VERSION) {
+  const c = PLAY_CAPS;
+  const bad = (message) => ({ code: 'invalid', message });
+  const within = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi;
+  if (Number(String(api).split('.')[1]) < 3) return bad('needs plugin API 1.3 (api: \'1.3\')');
+  if (!isPlainObject(a)) return bad('{place?, level, secs, cut?}');
+  if (!within(a.level, 0, c.levelMax)) return bad(`level is 0 to ${c.levelMax}`);
+  if (!within(a.secs, c.levelSecMin, c.levelSecMax)) return bad(`secs is ${c.levelSecMin} to ${c.levelSecMax}`);
+  if (a.place !== undefined && !(Number.isInteger(a.place) && within(a.place, 0, c.placeMax))) {
+    return bad(`place is a whole number from 0 to ${c.placeMax}`);
+  }
+  if (a.cut !== undefined && !within(a.cut, c.cutMin, c.cutMax)) return bad(`cut is ${c.cutMin} to ${c.cutMax} Hz`);
   return null;
 }
 
@@ -762,6 +785,7 @@ export class RigPlugin {
    *   start()        → {now, caps}   opens a session; times are session seconds from here
    *   notes(events)  → {now, queued} [{at, note, vel, dur, place?, fade?}], 1–64 a call (checked here first: invalid /
    *                    too-large). fade (API 1.3, `api: '1.3'`): the note's own fade-in, seconds
+   *   level(args)    → {level}       API 1.3: {place?, level 0–1.5, secs, cut?} moves the level of your own notes
    *   stop()         → null          releases every note the session started
    *   now()          → the session's time now (from the last answer and this page's clock), or null before start
    *   on(fn)         → unsubscribe; fn(name, data) for play.stopped / play.released / play.player
@@ -778,6 +802,11 @@ export class RigPlugin {
         const bad = checkPlayEvents(events, this.api);
         if (bad) return Promise.reject(new RigError(bad.code, `play.notes: ${bad.message}`));
         return this.call('play.notes', { events }).then(mark);
+      },
+      level: (args) => {
+        const bad = checkPlayLevel(args, this.api);
+        if (bad) return Promise.reject(new RigError(bad.code, `play.level: ${bad.message}`));
+        return this.call('play.level', args);
       },
       stop: () => this.call('play.stop').then((v) => {
         this._play = null;

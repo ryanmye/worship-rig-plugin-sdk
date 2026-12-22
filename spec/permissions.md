@@ -214,7 +214,8 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   sound, a fader, a song or a setting.
 - Rig enforces every cap (api.md §9.5): 1–64 events a call, at most 10 s ahead, notes 21–108, velocity at most 96,
   0.05–60 s long, 12 note-ons a second, 16 notes at once, 256 waiting. From API 1.3 (Rig 2.4) a note may bring its own
-  fade-in, 0–8 s; that needs no new permission.
+  fade-in, 0–8 s, and the plugin may move the level of its own notes (never the player's); neither needs a new
+  permission.
 - It stops, and every note it started is released, when the player plays a note, on PANIC, Pause all plugins, the
   plugin's Stop, Disable, Remove, update, revocation or crash, an audio restart, and a reload of Rig's window. A song
   switch releases its notes. The user may turn on **"Keep playing quietly while I play"** for one plugin in Settings ›

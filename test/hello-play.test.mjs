@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPlugin, RigError, PLAY_CAPS, checkPlayEvents } from '../examples/hello-play/rig-plugin.js';
+import { createPlugin, RigError, PLAY_CAPS, checkPlayEvents, checkPlayLevel } from '../examples/hello-play/rig-plugin.js';
 import { setup, parseKey, brokenChord } from '../examples/hello-play/main.js';
 import { validate, summarizePermissions } from '../tools/rigp.mjs';
 import { FakeHost, tick } from './lib/fake-host.mjs';
@@ -55,6 +55,7 @@ function playHost() {
       'rig.get': () => ({ id: 's1', name: 'Song', key: 'D', playKey: 'Ebm', tempo: 72 }),
       'play.start': (a) => { calls.push(['start', a]); return { now: 0, caps: { velMax: 96 } }; },
       'play.notes': (a) => { calls.push(['notes', a]); return { now: 0.2, queued: a.events.length }; },
+      'play.level': (a) => { calls.push(['level', a]); return { level: a.level }; },
       'play.stop': () => { calls.push(['stop']); return null; },
     },
   });
@@ -137,4 +138,21 @@ test('API 1.3: a note may bring its own fade-in; an older plugin may not', async
   assert.equal(checkPlayEvents([{ ...note, fade: 2 }]), null);
   assert.match(checkPlayEvents([{ ...note, fade: 2 }], '1.2').message, /fade needs plugin API 1\.3/);
   assert.equal(checkPlayEvents([note], '1.1'), null);
+});
+
+test('API 1.3: play.level moves the level of the plugin\'s own notes; checked here first', async () => {
+  const { host, calls } = playHost();
+  const rig = createPlugin({ id: 'com.example.hello-play', version: '1.0.0', api: '1.3', channel: host.channel });
+  await rig.start();
+  await rig.play.start();
+  assert.deepEqual(await rig.play.level({ level: 0.3, secs: 20, place: 2, cut: 2500 }), { level: 0.3 });
+  assert.deepEqual(calls.at(-1), ['level', { level: 0.3, secs: 20, place: 2, cut: 2500 }]);
+  const n = host.sent.length;
+  const ok = { level: 1, secs: 1 };
+  for (const a of [{}, null, { ...ok, level: 1.6 }, { ...ok, level: -1 }, { ...ok, secs: 0.01 }, { ...ok, secs: 61 },
+    { ...ok, place: 16 }, { ...ok, cut: 500 }, { ...ok, level: NaN }]) {
+    await assert.rejects(rig.play.level(a), (e) => e.code === 'invalid', JSON.stringify(a));
+  }
+  assert.equal(host.sent.length, n);
+  assert.match(checkPlayLevel(ok, '1.2').message, /needs plugin API 1\.3/);
 });
