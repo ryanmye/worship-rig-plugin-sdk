@@ -16,16 +16,16 @@ const g = canvas.getContext('2d');
 const buttons = [...document.querySelectorAll('[data-scene]')];
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 let state = { scene: 'dawn', glow: 60 };
-let glow = 0;
+let glow = null; // eased toward the state's; null until the first state
 
 onMessage((s) => {
   if (!s || !LOOK[s.scene]) return;
   state = s;
   for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.scene === s.scene));
+  // at once: while the window is covered WebKit stops its animation frames
+  draw(performance.now());
 });
 for (const b of buttons) b.addEventListener('click', () => send({ id: 'scene', value: b.dataset.scene }));
-if (!inRig) preview(state);
-
 function draw(ms) {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
@@ -43,7 +43,7 @@ function draw(ms) {
   g.fillStyle = sky;
   g.fillRect(0, 0, w, h);
   g.globalCompositeOperation = 'lighter';
-  glow += (state.glow / 100 - glow) * 0.04;
+  glow = glow === null ? state.glow / 100 : glow + (state.glow / 100 - glow) * 0.04;
   const t = still.matches ? 0 : ms / 1000;
   for (let i = 0; i < 9; i++) {
     const x = w * (0.5 + 0.42 * Math.sin(t * (0.05 + i * 0.011) + i * 2.1));
@@ -56,6 +56,10 @@ function draw(ms) {
     g.fillStyle = light;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  requestAnimationFrame(draw);
 }
-requestAnimationFrame(draw);
+
+requestAnimationFrame(function frame(ms) {
+  draw(ms);
+  requestAnimationFrame(frame);
+});
+if (!inRig) preview(state);
