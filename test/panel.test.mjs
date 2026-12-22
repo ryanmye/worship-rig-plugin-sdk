@@ -70,7 +70,7 @@ test('rigp: the panel rules, in their exact words', () => {
     '/permissions/panel: needs a "panel" block', '/minRig: panel needs Worship Rig 2.2.0 or later']);
 });
 
-test('rigp: API 1.0 to 1.4 are accepted, 1.5 and up are refused; 1.3 needs Rig 2.4, 1.4 Rig 2.5', () => {
+test('rigp: API 1.0 to 1.5 are accepted, 1.6 and up are refused; 1.3 needs Rig 2.4, 1.4 Rig 2.5', () => {
   const base = MANIFESTS.importer;
   assert.deepEqual(checkManifest({ ...base, api: '1.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.1' }).errors, []);
@@ -81,7 +81,10 @@ test('rigp: API 1.0 to 1.4 are accepted, 1.5 and up are refused; 1.3 needs Rig 2
   assert.deepEqual(checkManifest({ ...base, api: '1.4', minRig: '2.5.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.4', minRig: '2.4.0' }).errors,
     ['/minRig: API 1.4 needs Worship Rig 2.5.0 or later (it says 2.4.0)']);
-  assert.match(checkManifest({ ...base, api: '1.5', minRig: '2.5.0' }).errors.join(), /\/api: needs API 1\.5; this rigp knows 1\.4/);
+  assert.deepEqual(checkManifest({ ...base, api: '1.5', minRig: '2.6.0' }).errors, []);
+  assert.deepEqual(checkManifest({ ...base, api: '1.5', minRig: '2.5.0' }).errors,
+    ['/minRig: API 1.5 needs Worship Rig 2.6.0 or later (it says 2.5.0)']);
+  assert.match(checkManifest({ ...base, api: '1.6', minRig: '2.6.0' }).errors.join(), /\/api: needs API 1\.6; this rigp knows 1\.5/);
   assert.match(checkManifest({ ...base, api: '1.10' }).errors.join(), /needs API 1\.10/);
   assert.match(checkManifest({ ...base, api: '2.0' }).errors.join(), /not API 1\.x/);
   // a 1.0 manifest without a panel is untouched by the panel rules
@@ -646,4 +649,15 @@ test('rig.setSettings: checks the shape here, sends, and paces under Rig\'s buck
   }
   assert.ok(Date.now() - t0 >= 450, 'the last two waited');
   assert.deepEqual(host.invalid, []);
+});
+
+test('mini (API 1.5): on up to four items, in rows too, never on a heading or a row', () => {
+  const b = (id, mini = true) => ({ type: 'button', id, label: id, mini });
+  const four = [{ type: 'status', id: 's', text: 'x', mini: true }, b('a'), { type: 'row', items: [b('c'), b('d'), b('e', false)] }];
+  assert.equal(validatePanelItems(four), null);
+  assert.equal(validatePanelItems([...four, b('f')])?.code, 'invalid', 'a fifth');
+  assert.equal(validatePanelUpdate(four, 'e', { mini: true })?.code, 'invalid', 'a fifth by an update');
+  assert.equal(validatePanelUpdate(four, 'a', { mini: false }), null);
+  assert.equal(validatePanelItems([{ type: 'heading', text: 'x', mini: true }])?.code, 'invalid');
+  assert.equal(validatePanelItems([b('a', 'yes')])?.code, 'invalid');
 });

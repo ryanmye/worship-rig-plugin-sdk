@@ -89,16 +89,16 @@ export const MANIFESTS = {
 /** API 1.1: a panel with every item type, each with every optional field filled. */
 export const PANEL_ITEMS = [
   { type: 'heading', id: 'head', text: 'Ambient' },
-  { type: 'text', id: 'hint', text: 'Pads follow the song key.', tone: 'muted' },
-  { type: 'button', id: 'go', label: 'Start', style: 'primary', pressed: false, disabled: false },
-  { type: 'toggle', id: 'on', label: 'Shimmer', value: true, disabled: false },
+  { type: 'text', id: 'hint', text: 'Pads follow the song key.', tone: 'muted', mini: false },
+  { type: 'button', id: 'go', label: 'Start', style: 'primary', pressed: false, disabled: false, mini: true },
+  { type: 'toggle', id: 'on', label: 'Shimmer', value: true, disabled: false, mini: false },
   { type: 'choice', id: 'mood', label: 'Mood', options: [{ value: 'calm', label: 'Calm' }, { value: 2, label: 'Two' }],
-    value: 'calm', disabled: false },
+    value: 'calm', disabled: false, mini: true },
   { type: 'slider', id: 'level', label: 'Level', min: 0, max: 100, step: 5, value: 40, valueText: '40 %',
-    disabled: false },
+    disabled: false, mini: true },
   { type: 'row', id: 'transport', items: [{ type: 'button', id: 'prev', label: 'Prev' },
     { type: 'toggle', id: 'loop', label: 'Loop', value: false }] },
-  { type: 'status', id: 'status', text: 'Playing Calm' },
+  { type: 'status', id: 'status', text: 'Playing Calm', mini: true },
   { type: 'surround', id: 'around' }, // API 1.4
 ];
 
@@ -145,7 +145,7 @@ export const MESSAGES = [
   call('panel-1', 'panel.set', { items: PANEL_ITEMS }),
   call('panel-2', 'panel.update', { id: 'level', props: { text: 'x', tone: 'warn', label: 'Level', style: 'plain',
     pressed: true, disabled: false, value: 'calm', options: [{ value: 'a', label: 'A' }, { value: 1, label: 'B' }],
-    min: 0, max: 10, step: 1, valueText: '5' } }),
+    min: 0, max: 10, step: 1, valueText: '5', mini: true } }),
   call('settings-1', 'settings.set', { values: { mood: 'calm', seconds: 4.5, loud: true, title: null,
     sections: { verse: 1 } } }),
   call(6, 'fs.list', { h: 'h1' }),
