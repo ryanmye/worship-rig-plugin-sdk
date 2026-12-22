@@ -25,7 +25,7 @@ import { compile, formatErrors } from './schema-lite.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 /** The API version this rigp checks against. */
-export const API_VERSION = '1.3';
+export const API_VERSION = '1.4';
 const SIGNATURE = 'SIGNATURE.json';
 const MANIFEST = 'manifest.json';
 
@@ -107,6 +107,12 @@ export function checkManifest(m) {
     // API 1.3 (Rig 2.4, spec/api.md §9.5): play.notes `fade`. An older Rig refuses the manifest, so it must say so
     const [a, b] = m.minRig.split('.').map(Number);
     if (a < 2 || (a === 2 && b < 4)) errors.push(`/minRig: API 1.3 needs Worship Rig 2.4.0 or later (it says ${m.minRig})`);
+  }
+
+  if (major === 1 && minor === 4) {
+    // API 1.4 (Rig 2.5, spec/api.md §9.11): the same
+    const [a, b] = m.minRig.split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 5)) errors.push(`/minRig: API 1.4 needs Worship Rig 2.5.0 or later (it says ${m.minRig})`);
   }
 
   if (/^com\.ryanmye(\.|$)/.test(m.id)) {

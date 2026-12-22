@@ -93,6 +93,7 @@ export const PANEL_ITEMS = [
   { type: 'row', id: 'transport', items: [{ type: 'button', id: 'prev', label: 'Prev' },
     { type: 'toggle', id: 'loop', label: 'Loop', value: false }] },
   { type: 'status', id: 'status', text: 'Playing Calm' },
+  { type: 'surround', id: 'around' }, // API 1.4
 ];
 
 const call = (id, method, args) => (args === undefined ? { v: 1, t: 'call', id, method } : { v: 1, t: 'call', id, method, args });
@@ -146,6 +147,10 @@ export const MESSAGES = [
   call(290, 'play.notes', { events: [{ at: 0, note: 60, vel: 40, dur: 9, fade: 8 }, { at: 0, note: 62, vel: 40, dur: 1, fade: 0 }] }),
   call(291, 'play.level', { level: 0, secs: 0.05 }),
   call(292, 'play.level', { place: 15, level: 1.5, secs: 60, cut: 1000 }),
+  call(293, 'play.spots', { spots: [{ id: 'left', az: -62 }, { id: 'back_1', az: 180, el: 75, dist: 'horizon', width: 120 },
+    { id: 'n', az: -180, el: -30, dist: 2, width: 0 }], secs: 120 }),
+  call(294, 'play.notes', { events: [{ at: 0, note: 60, vel: 40, dur: 9, spot: 'left' }] }),
+  call(295, 'surround.set', { mode: 'headphones' }),
   call(30, 'play.stop', {}),
   call(31, 'setlist.set', { name: 'Sunday 9:00', items: [{ song: 'song:abc', key: 'F#m' }, { song: 'song:def' }],
     hands: 'keep' }),
@@ -159,6 +164,11 @@ export const MESSAGES = [
   call(39, 'sounds.play', { id: 'u-3f2a' }),
   call(40, 'sounds.set', { id: 'rain', gain: 0, fade: 30 }),
   call(41, 'sounds.set', { id: 'rain', room: 1 }),
+  call(410, 'sounds.play', { id: 'rain', loop: true, pos: 'around', secs: 1 }),
+  call(412, 'sounds.play', { id: 'car', pos: { az: -90, el: -30, dist: 2, width: 0 } }),
+  call(413, 'sounds.set', { id: 'rain', pos: 'around' }),
+  call(414, 'sounds.set', { id: 'car', pos: { az: 180, el: 75, dist: 60, width: 120 } }),
+  call(411, 'sounds.set', { id: 'rain', pos: { az: 90, dist: 'far' }, secs: 30 }),
   call(42, 'sounds.stop', { id: 'rain', fade: 0 }),
   call(43, 'sounds.stop', {}),
   call(44, 'sounds.import', {}),
@@ -166,6 +176,7 @@ export const MESSAGES = [
   { v: 1, t: 'event', name: 'sounds.changed', data: {} },
   { v: 1, t: 'event', name: 'sounds.ended', data: { id: 'thunder-1', reason: 'end' } },
   { v: 1, t: 'event', name: 'sounds.stopped', data: { reason: 'panic' } },
+  { v: 1, t: 'event', name: 'surround.changed', data: { mode: 'speakers' } },
   { v: 1, t: 'result', id: 33, ok: false, error: { code: 'refused', message: 'the user did not ask' } },
   { v: 1, t: 'result', id: 1, ok: true, value: { items: [] } },
   { v: 1, t: 'result', id: 'b', ok: false, error: { code: 'no-permission', message: 'needs write' } },
