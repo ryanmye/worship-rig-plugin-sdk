@@ -256,7 +256,7 @@
   "#/$defs/windowBlock/properties/minHeight/exclusiveMinimum": 0,
   "#/$defs/soundList/type": "array",
   "#/$defs/soundList/minItems": 1,
-  "#/$defs/soundList/maxItems": 32,
+  "#/$defs/soundList/maxItems": 64,
   "#/$defs/sound/type": "object",
   "#/$defs/sound/required/id": true,
   "#/$defs/sound/required/file": true,

@@ -113,7 +113,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 | `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
-| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package, `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
+| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -847,7 +847,7 @@ loops and mixes them itself; your page never gets the audio data or a path, only
 song, through its master: master level, Fade out, the recorder and the meter all apply. A song's own effects don't, but
 for the Room share you ask for.
 
-**In the package.** The manifest's optional `sounds` lists 1 to 32 of them:
+**In the package.** The manifest's optional `sounds` lists 1 to 32 of them (1 to 64 with `"api": "1.3"`, Rig 2.4):
 
 ```json
 "sounds": [

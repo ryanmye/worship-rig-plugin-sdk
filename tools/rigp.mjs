@@ -186,6 +186,9 @@ export function checkManifest(m) {
     const [a, b] = m.minRig.split('.').map(Number);
     if (a < 2 || (a === 2 && b < 3)) errors.push('/minRig: sounds needs Worship Rig 2.3.0 or later');
     const seen = new Set();
+    if (Array.isArray(m.sounds) && m.sounds.length > 32 && major === 1 && minor < 3) {
+      errors.push(`/sounds: at most 32 below API 1.3 (it lists ${m.sounds.length})`);
+    }
     (Array.isArray(m.sounds) ? m.sounds : []).forEach((s, i) => {
       if (seen.has(s.id)) errors.push(`/sounds/${i}/id: "${s.id}" is used twice`);
       seen.add(s.id);
