@@ -25,7 +25,7 @@ import { compile, formatErrors } from './schema-lite.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 /** The API version this rigp checks against. */
-export const API_VERSION = '1.2';
+export const API_VERSION = '1.3';
 const SIGNATURE = 'SIGNATURE.json';
 const MANIFEST = 'manifest.json';
 
@@ -102,6 +102,12 @@ export function checkManifest(m) {
   const [myMajor, myMinor] = API_VERSION.split('.').map(Number);
   if (major !== myMajor) errors.push(`/api: API ${m.api} is not API ${myMajor}.x`);
   else if (minor > myMinor) errors.push(`/api: needs API ${m.api}; this rigp knows ${API_VERSION}`);
+
+  if (major === 1 && minor === 3) {
+    // API 1.3 (Rig 2.4, spec/api.md §9.5): play.notes `fade`. An older Rig refuses the manifest, so it must say so
+    const [a, b] = m.minRig.split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 4)) errors.push(`/minRig: API 1.3 needs Worship Rig 2.4.0 or later (it says ${m.minRig})`);
+  }
 
   if (/^com\.ryanmye(\.|$)/.test(m.id)) {
     // Ruling (k), review N4: not enforced in Rig 2.0 (the developer switch is the gate); enforced with 2.1 signing.

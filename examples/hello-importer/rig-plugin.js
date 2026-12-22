@@ -38,7 +38,7 @@
 //   rig.panel.onInput('add', () => rig.sounds.import());   rig.sounds.onChanged(async () => draw(await rig.sounds.list()));
 
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.2';
+export const API_VERSION = '1.3';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
  * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`) passes it as `api`.
@@ -109,17 +109,18 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
  * per-call ones before sending, so a mistake fails fast without a round trip. */
 export const PLAY_CAPS = Object.freeze({
   eventsPerCall: 64, notesPerSecond: 12, maxSounding: 16, velMax: 96, aheadSec: 10, lateSec: 1, durMin: 0.05,
-  durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256, placeMax: 15,
+  durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256, placeMax: 15, fadeMax: 8,
 });
 
-const PLAY_EVENT_KEYS = ['at', 'note', 'vel', 'dur', 'place'];
+const PLAY_EVENT_KEYS = ['at', 'note', 'vel', 'dur', 'place', 'fade'];
 
 /**
  * The per-call checks of `play.notes` (spec/api.md §9.5): null when `events` may be sent, else why.
  * @param {*} events
+ * @param {string} [api] the plugin's own API version: `fade` needs 1.3
  * @returns {{code: string, message: string}|null}
  */
-export function checkPlayEvents(events) {
+export function checkPlayEvents(events, api = API_VERSION) {
   const c = PLAY_CAPS;
   if (!Array.isArray(events) || !events.length) return { code: 'invalid', message: 'events: a list of 1 or more' };
   if (events.length > c.eventsPerCall) return { code: 'too-large', message: `at most ${c.eventsPerCall} events a call` };
@@ -127,7 +128,7 @@ export function checkPlayEvents(events) {
   for (let i = 0; i < events.length; i++) {
     const e = events[i];
     const bad = (why) => ({ code: 'invalid', message: `events[${i}]: ${why}` });
-    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur, place?}');
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur, place?, fade?}');
     for (const k of Object.keys(e)) if (!PLAY_EVENT_KEYS.includes(k)) return bad(`unknown field ${k}`);
     if (!num(e.at) || e.at < 0) return bad('at is session seconds, 0 or more');
     if (!Number.isInteger(e.note) || e.note < c.noteMin || e.note > c.noteMax) {
@@ -137,6 +138,10 @@ export function checkPlayEvents(events) {
     if (!num(e.dur) || e.dur < c.durMin || e.dur > c.durMax) return bad(`dur is ${c.durMin} to ${c.durMax} seconds`);
     if (e.place !== undefined && (!Number.isInteger(e.place) || e.place < 0 || e.place > c.placeMax)) {
       return bad(`place is a whole number from 0 to ${c.placeMax}`);
+    }
+    if (e.fade !== undefined) {
+      if (Number(String(api).split('.')[1]) < 3) return bad('fade needs plugin API 1.3 (api: \'1.3\')');
+      if (!num(e.fade) || e.fade < 0 || e.fade > c.fadeMax) return bad(`fade is 0 to ${c.fadeMax} seconds`);
     }
   }
   return null;
@@ -755,7 +760,8 @@ export class RigPlugin {
    * API 1.1 `play` (spec/api.md §9.5; needs the `play` permission and `api: '1.1'`). The plugin says which notes
    * when; Rig plays them on the user's instruments, within its caps.
    *   start()        → {now, caps}   opens a session; times are session seconds from here
-   *   notes(events)  → {now, queued} [{at, note, vel, dur, place?}], 1–64 a call (checked here first: invalid / too-large)
+   *   notes(events)  → {now, queued} [{at, note, vel, dur, place?, fade?}], 1–64 a call (checked here first: invalid /
+   *                    too-large). fade (API 1.3, `api: '1.3'`): the note's own fade-in, seconds
    *   stop()         → null          releases every note the session started
    *   now()          → the session's time now (from the last answer and this page's clock), or null before start
    *   on(fn)         → unsubscribe; fn(name, data) for play.stopped / play.released / play.player
@@ -769,7 +775,7 @@ export class RigPlugin {
     return {
       start: () => this.call('play.start').then(mark),
       notes: (events) => {
-        const bad = checkPlayEvents(events);
+        const bad = checkPlayEvents(events, this.api);
         if (bad) return Promise.reject(new RigError(bad.code, `play.notes: ${bad.message}`));
         return this.call('play.notes', { events }).then(mark);
       },

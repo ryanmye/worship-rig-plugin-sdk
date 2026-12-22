@@ -122,3 +122,19 @@ test('createPlugin defaults to api 1.0, so a 1.0 plugin is unchanged', async () 
   await rig.start();
   assert.equal(host.sent[0].api, '1.0');
 });
+
+test('API 1.3: a note may bring its own fade-in; an older plugin may not', async () => {
+  const { host, calls } = playHost();
+  const rig = createPlugin({ id: 'com.example.hello-play', version: '1.0.0', api: '1.3', channel: host.channel });
+  await rig.start();
+  await rig.play.start();
+  const note = { at: 0, note: 60, vel: 40, dur: 5 };
+  await rig.play.notes([{ ...note, fade: 4 }, { ...note, note: 62, place: 1, fade: 0 }]);
+  assert.deepEqual(calls.at(-1)[1].events.map((e) => e.fade), [4, 0]);
+  for (const fade of [-1, 8.1, '2', null, NaN]) {
+    await assert.rejects(rig.play.notes([{ ...note, fade }]), (e) => e.code === 'invalid' && /fade is 0 to 8/.test(e.message));
+  }
+  assert.equal(checkPlayEvents([{ ...note, fade: 2 }]), null);
+  assert.match(checkPlayEvents([{ ...note, fade: 2 }], '1.2').message, /fade needs plugin API 1\.3/);
+  assert.equal(checkPlayEvents([note], '1.1'), null);
+});

@@ -113,7 +113,7 @@ test('SDK limits match the schema and the spec', () => {
   assert.equal(messages.$defs['args.ui.notify'].properties.text.maxLength, LIMITS.notifyText);
   assert.ok(api.includes('**64 KiB** (65 536 bytes'));
   assert.equal(LIMITS.messageBytes, 65536);
-  assert.equal(API_VERSION, '1.2');
+  assert.equal(API_VERSION, '1.3');
   assert.equal(RIGP_API, API_VERSION);
   assert.ok(api.startsWith(`# Worship Rig plugin API ${API_VERSION}`));
 });

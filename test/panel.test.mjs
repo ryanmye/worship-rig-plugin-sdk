@@ -70,12 +70,15 @@ test('rigp: the panel rules, in their exact words', () => {
     '/permissions/panel: needs a "panel" block', '/minRig: panel needs Worship Rig 2.2.0 or later']);
 });
 
-test('rigp: API 1.0, 1.1 and 1.2 are accepted, 1.3 and up are refused', () => {
+test('rigp: API 1.0 to 1.3 are accepted, 1.4 and up are refused; 1.3 needs Rig 2.4', () => {
   const base = MANIFESTS.importer;
   assert.deepEqual(checkManifest({ ...base, api: '1.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.1' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.2' }).errors, []);
-  assert.match(checkManifest({ ...base, api: '1.3' }).errors.join(), /\/api: needs API 1\.3; this rigp knows 1\.2/);
+  assert.deepEqual(checkManifest({ ...base, api: '1.3', minRig: '2.4.0' }).errors, []);
+  assert.deepEqual(checkManifest({ ...base, api: '1.3', minRig: '2.3.0' }).errors,
+    ['/minRig: API 1.3 needs Worship Rig 2.4.0 or later (it says 2.3.0)']);
+  assert.match(checkManifest({ ...base, api: '1.4' }).errors.join(), /\/api: needs API 1\.4; this rigp knows 1\.3/);
   assert.match(checkManifest({ ...base, api: '1.10' }).errors.join(), /needs API 1\.10/);
   assert.match(checkManifest({ ...base, api: '2.0' }).errors.join(), /not API 1\.x/);
   // a 1.0 manifest without a panel is untouched by the panel rules

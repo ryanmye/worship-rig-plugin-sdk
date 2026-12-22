@@ -143,6 +143,7 @@ export const MESSAGES = [
   call(28, 'play.start', {}),
   call(29, 'play.notes', { events: [{ at: 0.5, note: 60, vel: 40, dur: 2 }, { at: 0, note: 21, vel: 96, dur: 0.05 },
     { at: 10, note: 108, vel: 1, dur: 60, place: 15 }, { at: 1, note: 60, vel: 30, dur: 1, place: 0 }] }),
+  call(290, 'play.notes', { events: [{ at: 0, note: 60, vel: 40, dur: 9, fade: 8 }, { at: 0, note: 62, vel: 40, dur: 1, fade: 0 }] }),
   call(30, 'play.stop', {}),
   call(31, 'setlist.set', { name: 'Sunday 9:00', items: [{ song: 'song:abc', key: 'F#m' }, { song: 'song:def' }],
     hands: 'keep' }),
