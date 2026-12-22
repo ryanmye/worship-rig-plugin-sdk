@@ -192,7 +192,8 @@ const btn = (id, extra = {}) => ({ type: 'button', id, label: 'B', ...extra });
 test('validatePanelItems: what passes', () => {
   assert.equal(validatePanelItems(PANEL_ITEMS), null);
   assert.equal(validatePanelItems([]), null);
-  assert.deepEqual(PANEL_TYPES, ['heading', 'text', 'button', 'toggle', 'choice', 'slider', 'row', 'status']);
+  assert.deepEqual(PANEL_TYPES, ['heading', 'text', 'button', 'toggle', 'choice', 'slider', 'row', 'status',
+    'surround']);
   const ok = [
     { type: 'text', text: 'x', tone: 'warn' },
     { type: 'choice', id: 'c', options: [{ value: 1, label: 'One' }, { value: '1', label: 'Also one' }], value: '1' },

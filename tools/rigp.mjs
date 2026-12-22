@@ -110,7 +110,7 @@ export function checkManifest(m) {
   }
 
   if (major === 1 && minor === 4) {
-    // API 1.4 (Rig 2.5, spec/api.md §9.10): the same
+    // API 1.4 (Rig 2.5, spec/api.md §9.10, §9.11): the same
     const [a, b] = m.minRig.split('.').map(Number);
     if (a < 2 || (a === 2 && b < 5)) errors.push(`/minRig: API 1.4 needs Worship Rig 2.5.0 or later (it says ${m.minRig})`);
   }

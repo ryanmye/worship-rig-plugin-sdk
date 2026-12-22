@@ -370,7 +370,9 @@
    "songs.list",
    "songs.read",
    "songs.remove",
-   "instruments.find"
+   "instruments.find",
+   "play.spots",
+   "surround.set"
   ],
   "#/$defs/fromHost/allOf/1/properties/t/enum": [
    "welcome",
@@ -565,7 +567,9 @@
    "songs.list",
    "songs.read",
    "songs.remove",
-   "instruments.find"
+   "instruments.find",
+   "play.spots",
+   "surround.set"
   ],
   "#/$defs/call/properties/args/type": "object",
   "#/$defs/call/allOf/0/then/required/args": true,
@@ -604,6 +608,8 @@
   "#/$defs/call/allOf/35/then/required/args": true,
   "#/$defs/call/allOf/36/then/required/args": true,
   "#/$defs/call/allOf/37/then/required/args": true,
+  "#/$defs/call/allOf/39/then/required/args": true,
+  "#/$defs/call/allOf/40/then/required/args": true,
   "#/$defs/result/required/id": true,
   "#/$defs/result/required/ok": true,
   "#/$defs/result/properties/ok/type": "boolean",
@@ -633,7 +639,8 @@
      "window.message",
      "sounds.changed",
      "sounds.ended",
-     "sounds.stopped"
+     "sounds.stopped",
+     "surround.changed"
     ]
    },
    {
@@ -658,7 +665,8 @@
    "window.message",
    "sounds.changed",
    "sounds.ended",
-   "sounds.stopped"
+   "sounds.stopped",
+   "surround.changed"
   ],
   "#/$defs/event/properties/name/anyOf/1/type": "string",
   "#/$defs/event/properties/name/anyOf/1/pattern": "^state\\.(song|setlist|snapshot|transport|lock|library\\.index|library\\.charts)$",
@@ -676,6 +684,7 @@
   "#/$defs/event/allOf/10/then/required/data": true,
   "#/$defs/event/allOf/11/then/required/data": true,
   "#/$defs/event/allOf/12/then/required/data": true,
+  "#/$defs/event/allOf/13/then/required/data": true,
   "#/$defs/status/type": "object",
   "#/$defs/status/required/state": true,
   "#/$defs/status/properties/text/maxLength": 80,
@@ -808,7 +817,8 @@
    "choice",
    "slider",
    "row",
-   "status"
+   "status",
+   "surround"
   ],
   "#/$defs/panelItem.heading/required/text": true,
   "#/$defs/panelItem.heading/additionalProperties": false,
@@ -1169,6 +1179,18 @@
   "#/$defs/args.sounds.play/properties/room/type": "number",
   "#/$defs/args.sounds.play/properties/room/minimum": 0,
   "#/$defs/args.sounds.play/properties/room/maximum": 1,
+  "#/$defs/args.sounds.play/properties/pos/anyOf": [
+   {
+    "const": "around"
+   },
+   {
+    "$ref": "#/$defs/position"
+   }
+  ],
+  "#/$defs/args.sounds.play/properties/pos/anyOf/0/const": "around",
+  "#/$defs/args.sounds.play/properties/secs/type": "number",
+  "#/$defs/args.sounds.play/properties/secs/minimum": 1,
+  "#/$defs/args.sounds.play/properties/secs/maximum": 120,
   "#/$defs/args.sounds.set/type": "object",
   "#/$defs/args.sounds.set/required/id": true,
   "#/$defs/args.sounds.set/anyOf": [
@@ -1180,6 +1202,11 @@
    {
     "required": [
      "room"
+    ]
+   },
+   {
+    "required": [
+     "pos"
     ]
    }
   ],
@@ -1194,8 +1221,21 @@
   "#/$defs/args.sounds.set/properties/fade/type": "number",
   "#/$defs/args.sounds.set/properties/fade/minimum": 0,
   "#/$defs/args.sounds.set/properties/fade/maximum": 30,
+  "#/$defs/args.sounds.set/properties/pos/anyOf": [
+   {
+    "const": "around"
+   },
+   {
+    "$ref": "#/$defs/position"
+   }
+  ],
+  "#/$defs/args.sounds.set/properties/pos/anyOf/0/const": "around",
+  "#/$defs/args.sounds.set/properties/secs/type": "number",
+  "#/$defs/args.sounds.set/properties/secs/minimum": 1,
+  "#/$defs/args.sounds.set/properties/secs/maximum": 120,
   "#/$defs/args.sounds.set/anyOf/0/required/gain": true,
   "#/$defs/args.sounds.set/anyOf/1/required/room": true,
+  "#/$defs/args.sounds.set/anyOf/2/required/pos": true,
   "#/$defs/args.sounds.stop/type": "object",
   "#/$defs/args.sounds.stop/properties/id/type": "string",
   "#/$defs/args.sounds.stop/properties/id/pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
@@ -1480,6 +1520,100 @@
   "#/$defs/value.instruments.find/properties/instruments/items/properties/name/type": "string",
   "#/$defs/value.instruments.find/properties/instruments/items/properties/kind/type": "string",
   "#/$defs/value.instruments.find/properties/instruments/items/properties/pack/type": "string",
-  "#/$defs/value.instruments.find/properties/more/type": "boolean"
+  "#/$defs/value.instruments.find/properties/more/type": "boolean",
+  "#/$defs/panelItem.surround/additionalProperties": false,
+  "#/$defs/spotId/type": "string",
+  "#/$defs/spotId/pattern": "^[a-z0-9_-]{1,32}$",
+  "#/$defs/position/type": "object",
+  "#/$defs/position/required/az": true,
+  "#/$defs/position/additionalProperties": false,
+  "#/$defs/position/properties/az/type": "number",
+  "#/$defs/position/properties/az/minimum": -180,
+  "#/$defs/position/properties/az/maximum": 180,
+  "#/$defs/position/properties/el/type": "number",
+  "#/$defs/position/properties/el/minimum": -30,
+  "#/$defs/position/properties/el/maximum": 75,
+  "#/$defs/position/properties/dist/anyOf": [
+   {
+    "enum": [
+     "near",
+     "middle",
+     "far",
+     "horizon"
+    ]
+   },
+   {
+    "type": "number",
+    "minimum": 2,
+    "maximum": 60
+   }
+  ],
+  "#/$defs/position/properties/dist/anyOf/0/enum": [
+   "near",
+   "middle",
+   "far",
+   "horizon"
+  ],
+  "#/$defs/position/properties/dist/anyOf/1/type": "number",
+  "#/$defs/position/properties/dist/anyOf/1/minimum": 2,
+  "#/$defs/position/properties/dist/anyOf/1/maximum": 60,
+  "#/$defs/position/properties/width/type": "number",
+  "#/$defs/position/properties/width/minimum": 0,
+  "#/$defs/position/properties/width/maximum": 120,
+  "#/$defs/args.play.spots/type": "object",
+  "#/$defs/args.play.spots/required/spots": true,
+  "#/$defs/args.play.spots/properties/spots/type": "array",
+  "#/$defs/args.play.spots/properties/spots/minItems": 1,
+  "#/$defs/args.play.spots/properties/spots/maxItems": 16,
+  "#/$defs/args.play.spots/properties/spots/items/type": "object",
+  "#/$defs/args.play.spots/properties/spots/items/required/id": true,
+  "#/$defs/args.play.spots/properties/spots/items/required/az": true,
+  "#/$defs/args.play.spots/properties/spots/items/additionalProperties": false,
+  "#/$defs/args.play.spots/properties/spots/items/properties/az/type": "number",
+  "#/$defs/args.play.spots/properties/spots/items/properties/az/minimum": -180,
+  "#/$defs/args.play.spots/properties/spots/items/properties/az/maximum": 180,
+  "#/$defs/args.play.spots/properties/spots/items/properties/el/type": "number",
+  "#/$defs/args.play.spots/properties/spots/items/properties/el/minimum": -30,
+  "#/$defs/args.play.spots/properties/spots/items/properties/el/maximum": 75,
+  "#/$defs/args.play.spots/properties/spots/items/properties/dist/anyOf": [
+   {
+    "enum": [
+     "near",
+     "middle",
+     "far",
+     "horizon"
+    ]
+   },
+   {
+    "type": "number",
+    "minimum": 2,
+    "maximum": 60
+   }
+  ],
+  "#/$defs/args.play.spots/properties/spots/items/properties/dist/anyOf/0/enum": [
+   "near",
+   "middle",
+   "far",
+   "horizon"
+  ],
+  "#/$defs/args.play.spots/properties/spots/items/properties/dist/anyOf/1/type": "number",
+  "#/$defs/args.play.spots/properties/spots/items/properties/dist/anyOf/1/minimum": 2,
+  "#/$defs/args.play.spots/properties/spots/items/properties/dist/anyOf/1/maximum": 60,
+  "#/$defs/args.play.spots/properties/spots/items/properties/width/type": "number",
+  "#/$defs/args.play.spots/properties/spots/items/properties/width/minimum": 0,
+  "#/$defs/args.play.spots/properties/spots/items/properties/width/maximum": 120,
+  "#/$defs/args.play.spots/properties/secs/type": "number",
+  "#/$defs/args.play.spots/properties/secs/minimum": 1,
+  "#/$defs/args.play.spots/properties/secs/maximum": 120,
+  "#/$defs/args.surround.set/type": "object",
+  "#/$defs/args.surround.set/required/mode": true,
+  "#/$defs/args.surround.set/properties/mode/enum": [
+   "off",
+   "headphones",
+   "speakers"
+  ],
+  "#/$defs/data.surround.changed/type": "object",
+  "#/$defs/data.surround.changed/required/mode": true,
+  "#/$defs/data.surround.changed/properties/mode/type": "string"
  }
 }

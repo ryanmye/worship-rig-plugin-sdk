@@ -22,6 +22,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   swells and thins its own notes) (`spec/api.md` §9.5). Older plugins run unchanged.
 - **Rig 2.5** (API 1.4) adds the `songs` permission: a plugin describes a song in plain JSON, and Rig makes it in the user's
   library with the instruments that are there (`spec/api.md` §9.10). Older plugins run unchanged.
+- **Rig 2.5** (API 1.4) lets a plugin say where its notes and sounds sit round the listener, for the user's Surround
+  setting (`spec/api.md` §9.11). Older plugins run unchanged.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here
@@ -37,6 +39,7 @@ examples/hello-panel/        a minimal `panel` plugin (API 1.1): a sidebar tab w
 examples/hello-window/       a minimal `window` plugin (API 1.2): a light show in a window of its own
 examples/hello-sounds/       a minimal `sounds` plugin (API 1.2): a loop, a one-shot, and the user's own (run make-sounds.mjs first)
 examples/hello-songs/        a minimal `songs` plugin (API 1.4): one mood from a text, and what is missing for it
+examples/hello-surround/     places its notes round the listener (API 1.4), with Rig's own Surround switch
 examples/manifests/          two sample manifests: an importer and a set-list follower
 test/vectors/                signing and catalogue test vectors, for other implementations
 ```

@@ -221,6 +221,9 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   switch releases its notes. The user may turn on **"Keep playing quietly while I play"** for one plugin in Settings ›
   Plugins: then the player's notes don't stop it, and notes that start while the player plays are played quietly
   (velocity 40 at most). PANIC and Pause all plugins always stop it.
+- From API 1.4 (Rig 2.5) it may also say where its notes sit round the listener (api.md §9.11), as `sounds` may for its
+  recordings. Nothing is asked again for that: it moves only what the plugin plays, and only while the user has Surround on.
+  The user's Surround setting changes only by their own hand (`surround.set` just after their input, else `refused`).
 
 ### `setlist`
 

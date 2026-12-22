@@ -1,0 +1,15 @@
+{
+  "api": "1.4",
+  "id": "com.example.hello-surround",
+  "name": "Hello surround",
+  "version": "1.0.0",
+  "author": "Example Author",
+  "description": "Four slow notes that go round the listener, and one that comes closer. It shows how a plugin places its music.",
+  "kind": "integration",
+  "minRig": "2.5.0",
+  "entry": "main.js",
+  "license": "MIT",
+  "permissions": { "play": true, "panel": true },
+  "panel": { "title": "Around" },
+  "integration": {}
+}
