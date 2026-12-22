@@ -1,0 +1,26 @@
+{
+  "api": "1.2",
+  "id": "com.example.hello-window",
+  "name": "Hello window",
+  "version": "1.0.0",
+  "author": "Example Author",
+  "description": "A window of its own with a slow light show, and a tab in Perform's sidebar that picks its colours. It shows how a plugin window works.",
+  "kind": "integration",
+  "minRig": "2.3.0",
+  "entry": "main.js",
+  "license": "MIT",
+  "permissions": {
+    "panel": true,
+    "window": true
+  },
+  "panel": { "title": "Lights" },
+  "window": {
+    "entry": "window.html",
+    "title": "Light show",
+    "width": 720,
+    "height": 460,
+    "minWidth": 420,
+    "minHeight": 300
+  },
+  "integration": {}
+}

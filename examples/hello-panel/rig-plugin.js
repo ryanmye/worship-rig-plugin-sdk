@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ryan Ye
 //
-// rig-plugin.js: the Worship Rig plugin SDK, API 1.1 (1.0 plugins work unchanged). One ES module, zero dependencies.
+// rig-plugin.js: the Worship Rig plugin SDK, API 1.2 (1.0 and 1.1 plugins work unchanged). One ES module, zero dependencies.
 //
 // It wraps the message channel described in spec/api.md: request/response calls with ids and timeouts, events,
 // typed errors (RigError), settings access, ping/pong, and the stop/bye handshake. It runs inside Rig's hidden
@@ -25,12 +25,18 @@
 //   await rig.panel.set([{ type: 'toggle', id: 'on', label: 'On', value: false }]);
 //   rig.panel.onInput('on', ({ value }) => rig.panel.update('on', { value }));
 //   await rig.setSettings({ mood: 'calm' });  // the panel permission also writes the plugin's own settings
+//
+// API 1.2 (Rig 2.3) adds `window` (spec/api.md §9.8), a window of the plugin's own: with "api": "1.2", a "window"
+// block and the `window` permission in the manifest, and `api: '1.2'` here,
+//   rig.window.onOpened(() => rig.window.send({ scene: 'dawn' }));   rig.window.onMessage((data) => …);
+//   rig.panel.onInput('show', () => rig.window.open());   // only just after the user's own input
+// The window's page uses rig-window.js (or window.rigWindow itself).
 
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.1';
+export const API_VERSION = '1.2';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
- * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) passes `api: '1.1'`.
+ * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`) passes it as `api`.
  */
 export const DEFAULT_API = '1.0';
 
@@ -76,13 +82,17 @@ export const METHODS = Object.freeze({
   'play.start': 'plugin',
   'play.notes': 'plugin',
   'play.stop': 'plugin',
+  'window.open': 'plugin',
+  'window.close': 'plugin',
+  'window.send': 'plugin',
 });
 
 /** Event names. state.<topic> events come from rig.subscribe. */
 export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system.wake', 'stop.warning',
   'panel.input', 'panel.shown',
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
-  'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player']);
+  'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player',
+  'window.opened', 'window.closed', 'window.message']);
 
 /** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
  * per-call ones before sending, so a mistake fails fast without a round trip. */
@@ -158,9 +168,13 @@ export function checkSetlist(args) {
   return null;
 }
 
+/** API 1.2 `window` (spec/api.md §9.8): Rig's bucket for window.send, and the SDK's own at 90 %. */
+export const WINDOW_LIMITS = Object.freeze({ sendPerSecond: 60, sendBurst: 120, sdkSendPerSecond: 54,
+  sdkSendBurst: 108 });
+
 /** Error codes a result can carry. */
 export const ERROR_CODES = Object.freeze(['invalid', 'locked', 'mac-only', 'rate-limited', 'too-large', 'failed',
-  'no-permission', 'unknown-method', 'scope', 'busy', 'cancelled', 'timeout', 'api-version', 'stopped']);
+  'no-permission', 'unknown-method', 'scope', 'busy', 'cancelled', 'timeout', 'api-version', 'stopped', 'refused']);
 
 /** Limits the SDK applies before sending (spec/api.md §12). */
 export const LIMITS = Object.freeze({
@@ -557,7 +571,8 @@ export function webkitChannel(g = globalThis) {
  * @param {object} opts
  * @param {string} opts.id the manifest id
  * @param {string} opts.version the manifest version
- * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; "1.1" for `play`, `panel`, `setlist`)
+ * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; "1.1" for `play`, `panel`,
+ *   `setlist`; "1.2" for `window`)
  * @param {{send: Function, onMessage: Function}} [opts.channel] default: webkitChannel()
  * @param {(from: number, to: number, values: object) => object|Promise<object>} [opts.migrate] settings migration
  * @param {number} [opts.callTimeoutMs] default timeout for calls (30 s; none for convert and out.commit)
@@ -612,7 +627,49 @@ export class RigPlugin {
     this._storageWaiting = 0;
     this.droppedLogs = 0;
     this._play = null;           // API 1.1: {now, at} of the last play answer (session seconds, performance ms)
+    this._windowOpen = false;    // API 1.2: between window.opened and window.closed
+    this._windowBucket = new TokenBucket(WINDOW_LIMITS.sdkSendBurst, WINDOW_LIMITS.sdkSendPerSecond);
+    this.on('window.opened', () => { this._windowOpen = true; });
+    this.on('window.closed', () => { this._windowOpen = false; });
     this._channel.onMessage((text) => this._receive(text));
+  }
+
+  /**
+   * API 1.2 `window` (spec/api.md §9.8; needs the `window` permission, a `window` block and `api: '1.2'`): the
+   * plugin's own window. The user opens it with Rig's Open window button; the plugin may too, within 2 s of the
+   * user's input on its panel. The window's page is a second page: it gets what send() sends, and nothing else.
+   *   open()         → null  opens it, or brings it to the front; `refused` without the user's input just before
+   *   close()        → null
+   *   send(data)     → null  any JSON value. `failed` with no window open; `rate-limited` at once past the pace (nothing
+   *                          waits: a late frame is no use); `busy` when the page isn't keeping up
+   *   onMessage(fn)  → unsubscribe; fn(data) for each message of the window's page
+   *   onOpened(fn)   → unsubscribe; the page has loaded: send it what it should show
+   *   onClosed(fn)   → unsubscribe; fn(reason): user, plugin, failed, crash
+   *   isOpen         → whether it is open and loaded
+   */
+  get window() {
+    const me = this;
+    return {
+      open: () => this.call('window.open', {}),
+      close: () => this.call('window.close', {}),
+      send: (data) => {
+        if (data === undefined || typeof data === 'function' || typeof data === 'symbol') {
+          return Promise.reject(new RigError('invalid', 'window.send: data is a JSON value'));
+        }
+        if (!this._windowOpen) return Promise.reject(new RigError('failed', 'window.send: no window is open'));
+        if (!this._windowBucket.take()) {
+          return Promise.reject(new RigError('rate-limited',
+            `window.send: at most ${WINDOW_LIMITS.sdkSendPerSecond} a second`));
+        }
+        return this.call('window.send', { data });
+      },
+      onMessage: (fn) => this.on('window.message', (m) => fn(isPlainObject(m) ? m.data : undefined)),
+      onOpened: (fn) => this.on('window.opened', () => fn()),
+      onClosed: (fn) => this.on('window.closed', (m) => fn(isPlainObject(m) ? m.reason : undefined)),
+      get isOpen() {
+        return me._windowOpen;
+      },
+    };
   }
 
   /**

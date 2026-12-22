@@ -1,4 +1,4 @@
-# Permissions (API 1.1)
+# Permissions (API 1.2)
 
 A plugin lists what it needs in `manifest.json` → `permissions`. At install, Rig shows each one in plain words on the
 **permission sheet** and grants nothing more. Every check runs in Rig (in Swift for files, network, sizes and rates;
@@ -231,6 +231,22 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   a song's sounds, snapshots or notes, and never touches a setlist the user made. A key it sets is the song's own key,
   as Perform's transpose sets it. Every build can be undone (Rig's toast, or `setlist.undo`).
 
+### `window`
+
+```json
+"window": true
+```
+
+- API 1.2, Rig 2.3, integrations only (the manifest must say `"api": "1.2"`, and should say `"minRig": "2.3.0"`). Needs a
+  `window` block beside `permissions`: `"window": { "entry": "window.html", "title": "Light show", "width": 720,
+  "height": 460 }`. Rig refuses the block without the permission, and the permission without the block.
+- One window with a page of the plugin's own, in the Mac app (api.md §9.8). The page has the main page's sandbox and no
+  Rig API: it can only exchange JSON with the plugin's own main page. It is silent, reaches no network, opens nothing,
+  and can't drag anything out or read the clipboard.
+- **Only the user opens it**, with Rig's Open window button, or `window.open` within 2 s of their input on the plugin's
+  panel. The title bar says "*Name* (plugin)", so it can't pass for Rig's own window, and it never floats above it. Esc in
+  it is PANIC.
+
 ## Both code kinds
 
 ### `notify`
@@ -286,6 +302,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
 | `exports` | Add “*label*” to MIDI Learn and pedals |
 | `panel` (Rig 2.2) | Add a tab to Perform's sidebar |
+| `window` (Rig 2.3) | Open its own window |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
 | `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |

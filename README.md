@@ -1,7 +1,7 @@
 # Worship Rig plugin SDK
 
 The plugin API for [Worship Rig](https://github.com/ryanmye/worship-rig): the spec, its JSON schemas, a JavaScript
-SDK and `rigp`, a command-line tool. API **1.1**. MIT licensed.
+SDK and `rigp`, a command-line tool. API **1.2**. MIT licensed.
 
 Plugins run as sandboxed JavaScript inside Rig, one hidden WebKit view each, and talk to Rig in JSON over a message
 channel. Each asks for its permissions up front, and Rig shows them before it enables anything.
@@ -16,17 +16,21 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   the user's own instruments within its caps (`spec/api.md` §9.5). A plugin written for API 1.0 runs unchanged.
 - **Rig 2.2** (API 1.1) adds the `panel` permission: an importer or integration gets its own tab in Perform's sidebar,
   which Rig draws from the plugin's list of controls (`spec/api.md` §9.6). A plugin written for API 1.0 runs unchanged.
+- **Rig 2.3** (API 1.2) adds the `window` permission: an integration may have a window of its own, with a page it draws
+  itself (`spec/api.md` §9.8). Plugins written for API 1.0 or 1.1 run unchanged.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here
 spec/permissions.md          what each permission allows, and how Rig words it
 spec/*.schema.json           manifest and message schemas (JSON Schema 2020-12)
 sdk/js/rig-plugin.js         the SDK: one ES module, no dependencies; copy it into your plugin
+sdk/js/rig-window.js         for the page of a plugin's own window (API 1.2)
 tools/rigp.mjs               validate | sign | verify | pack | catalogue | keygen (Node 22, no dependencies)
 tools/release-plugin.sh      sign, pack, publish and list one plugin (for the catalogue's owner)
 examples/hello-importer/     a minimal importer plugin
 examples/hello-play/         a minimal `play` plugin (API 1.1): a pedal plays a broken chord in the song's key
 examples/hello-panel/        a minimal `panel` plugin (API 1.1): a sidebar tab with a mood, a switch and a level
+examples/hello-window/       a minimal `window` plugin (API 1.2): a light show in a window of its own
 examples/manifests/          two sample manifests: an importer and a set-list follower
 test/vectors/                signing and catalogue test vectors, for other implementations
 ```

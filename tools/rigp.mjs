@@ -25,7 +25,7 @@ import { compile, formatErrors } from './schema-lite.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 /** The API version this rigp checks against. */
-export const API_VERSION = '1.1';
+export const API_VERSION = '1.2';
 const SIGNATURE = 'SIGNATURE.json';
 const MANIFEST = 'manifest.json';
 
@@ -148,6 +148,26 @@ export function checkManifest(m) {
     if (asks && m.panel === undefined) errors.push('/permissions/panel: needs a "panel" block');
     const [a, b] = m.minRig.split('.').map(Number);
     if (a < 2 || (a === 2 && b < 2)) errors.push('/minRig: panel needs Worship Rig 2.2.0 or later');
+  }
+  if ((m.permissions && m.permissions.window !== undefined) || m.window !== undefined) {
+    // API 1.2 (Rig 2.3, spec/api.md §9.8): the plugin's own window. The same pairing rules as panel's; sizes out of
+    // Rig's range are clamped there, so they are a warning here. (Integrations only: the schema's rule.)
+    const asks = m.permissions && m.permissions.window !== undefined;
+    if (asks && major === 1 && minor < 2) errors.push('/permissions/window: needs "api": "1.2"');
+    if (m.window !== undefined && !(m.permissions && m.permissions.window === true)) {
+      errors.push('/window: needs "permissions": { "window": true }');
+    }
+    if (asks && m.window === undefined) errors.push('/permissions/window: needs a "window" block');
+    const [a, b] = m.minRig.split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 3)) errors.push('/minRig: window needs Worship Rig 2.3.0 or later');
+    const w = m.window || {};
+    for (const [k, lo, hi] of [['width', 320, 1600], ['height', 240, 1200], ['minWidth', 320, 1600],
+      ['minHeight', 240, 1200]]) {
+      if (typeof w[k] === 'number' && (w[k] < lo || w[k] > hi)) {
+        warnings.push(`/window/${k}: ${w[k]} is outside ${lo} to ${hi}; Rig clamps it`);
+      }
+    }
+    if (w.minWidth > w.width || w.minHeight > w.height) warnings.push('/window: its least size is above its size');
   }
 
   const settings = Array.isArray(m.settings) ? m.settings : [];
@@ -277,6 +297,20 @@ function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+/** API 1.2: what a window page has inline, which Rig's policy (§2: no 'unsafe-inline') doesn't run. */
+function inlineInWindow(html, name) {
+  const page = html.replace(/<!--[\s\S]*?-->/g, '');
+  const out = [];
+  const why = "Rig's policy ignores it; move it to a file";
+  if ([...page.matchAll(/<script\b([^>]*)>/gi)].some((m) => !/\ssrc\s*=/i.test(m[1]))) {
+    out.push(`${name}: an inline <script>: ${why}`);
+  }
+  if (/<style\b/i.test(page)) out.push(`${name}: a <style>: ${why}`);
+  if (/<[a-z][^>]*\sstyle\s*=/i.test(page)) out.push(`${name}: a style="" attribute: ${why}`);
+  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(page)) out.push(`${name}: an on…="" attribute: ${why}`);
+  return out;
+}
+
 /**
  * Validate a plugin folder, or a lone manifest.json (then the file checks are skipped).
  * @param {string} target
@@ -315,6 +349,11 @@ export function validate(target, opts = {}) {
       warnings.push(`${d}: dot files are skipped; Rig does not install them and pack leaves them out`);
     }
     if (manifest.entry && !files.includes(manifest.entry)) errors.push(`/entry: ${manifest.entry} is not a file here`);
+    if (manifest.window && !files.includes(manifest.window.entry)) {
+      errors.push(`/window/entry: ${manifest.window.entry} is not a file here`);
+    } else if (manifest.window) {
+      warnings.push(...inlineInWindow(readFileSync(join(abs, manifest.window.entry), 'utf8'), manifest.window.entry));
+    }
     if (manifest.content) {
       for (const [k, list] of Object.entries(manifest.content)) {
         list.forEach((folder, i) => {
@@ -611,6 +650,9 @@ export function verifyZip(buf, { keys = PINNED_KEYS } = {}) {
     warnings.push(...c.warnings);
     if (c.schemaOk && r.manifest.entry && !data.has(r.manifest.entry)) {
       errors.push(`/entry: ${r.manifest.entry} is not in the zip`);
+    }
+    if (c.schemaOk && r.manifest.window && !data.has(r.manifest.window.entry)) {
+      errors.push(`/window/entry: ${r.manifest.window.entry} is not in the zip`);
     }
   }
   return { ok: errors.length === 0, errors, warnings, manifest: r.manifest, files, keyId: r.keyId };
@@ -912,6 +954,7 @@ export function summarizePermissions(m) {
   const ex = p.exports || [];
   if (ex.length) out.push(`Adds ${ex.length} control${ex.length === 1 ? '' : 's'} to MIDI Learn and pedals`);
   if (p.panel === true) out.push('Adds a tab to Perform\'s sidebar');
+  if (p.window === true) out.push('Opens its own window');
   if (p.notify === true) out.push('Shows short messages in Rig');
   if (p.play === true) out.push('Plays notes on your instruments (stops when you play or press Panic)');
   if (p.setlist === true) out.push('Builds setlists from your library and sets those songs\' keys');

@@ -54,7 +54,7 @@ test('the examples validate', () => {
 const base = MANIFESTS.importer;
 const CHECKS = [
   ['another major API', { api: '2.0' }, /not API 1\.x/],
-  ['a newer minor API', { api: '1.2' }, /needs API 1\.2/],
+  ['a newer minor API', { api: '1.3' }, /needs API 1\.3/],
   ['play on API 1.0', { kind: 'integration', minRig: '2.2.0', integration: {}, importer: undefined,
     permissions: { play: true } }, /needs "api": "1\.1"/],
   ['play below Rig 2.2', { api: '1.1', kind: 'integration', minRig: '2.1.0', integration: {}, importer: undefined,

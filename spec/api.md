@@ -1,10 +1,11 @@
-# Worship Rig plugin API 1.1
+# Worship Rig plugin API 1.2
 
-Status: **1.1**, for Worship Rig 2.2. **1.1 adds three permissions to 1.0:** `play` (an integration may play notes on
+Status: **1.2**, for Worship Rig 2.3. **1.2 adds one permission to 1.1:** `window` (an integration may have a window of
+its own: §9.8). **1.1** (Rig 2.2) **added three to 1.0:** `play` (an integration may play notes on
 the user's own instruments, within Rig's caps: §9.5), `panel` (an importer or an integration may add a tab to
 Perform's sidebar, which Rig draws from the plugin's description: §9.6) and `setlist` (an integration may build
-setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0 plugin
-runs on a 1.1 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence:
+setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0 or 1.1
+plugin runs on a 1.2 Rig as before (§14). Importers and content packs are final. Integrations run from Rig 2.1. Licence:
 MIT (this file, the schemas and the SDK).
 
 This is the contract between Worship Rig ("Rig", "the host") and a plugin. The machine-readable parts are
@@ -110,6 +111,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `integration` | integrations | `{ "keepPlayingOnDisconnect": true }` (optional field): Rig stays where it is if your outside app drops |
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
+| `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -391,6 +393,9 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `play.stop` | plugin → host | integration | `play` (API 1.1) |
 | `setlist.set` | plugin → host | integration (API 1.1) | `setlist` |
 | `setlist.undo` | plugin → host | integration (API 1.1) | `setlist` |
+| `window.open` | plugin → host | integration (API 1.2) | `window` |
+| `window.close` | plugin → host | integration (API 1.2) | `window` |
+| `window.send` | plugin → host | integration (API 1.2) | `window` |
 
 A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
 
@@ -738,6 +743,66 @@ snapshots or notes, never touches a setlist the user made, and never selects a s
   `rate-limited`, `stopped`.
 - **Rate:** `setlist.set` and `setlist.undo` together, 1 a second, burst 3 (§12).
 
+### 9.8 A window of the plugin's own (API 1.2, Rig 2.3)
+
+Needs the `window` permission (integrations, `"api": "1.2"`, `"minRig": "2.3.0"`) and a `window` block in the manifest.
+The plugin gets one window for a visual interface it draws itself, the way instrument plugins do in other hosts. The
+panel (§9.6) stays the way to appear inside Perform: a plugin never draws in Rig's own window.
+
+**The window's page** is `window.entry`, a second page beside your main one. Rig runs it in a view of its own, in a
+process of its own, on your plugin's origin.
+
+- It is locked down as the main page is (§2): only your package's files, the same Content Security Policy, no network,
+  no new windows, no going to another page, no downloads, no file panels or dialogs. The policy has no `unsafe-inline`,
+  so **scripts and styles go in files**: an inline `<script>`, a `<style>`, a `style="…"` or an `onclick="…"` does
+  nothing (`rigp validate` warns). Setting `element.style` from a script works.
+- **It has no Rig API.** `rig-plugin.js` doesn't run there. It has one object, `window.rigWindow`, there before any
+  script of yours runs:
+  - `rigWindow.send(data)` → a boolean. Any JSON value, to your main page (`window.message`). `false`: it isn't JSON, it
+    is too large, or you are over the rate; it was dropped.
+  - `rigWindow.onMessage(fn)` → an unsubscribe function. `fn(data)` for each `window.send` of the main page. Messages that
+    came before the first `onMessage` wait for it (the newest 120).
+
+  `sdk/js/rig-window.js` wraps the two, and also lets the page open in a plain browser while you work on it.
+- **It is silent.** Media elements and Web Audio are off: PANIC couldn't stop them. To make sound, play notes (§9.5).
+- Off as well: full screen, picture in picture, pointer lock, the clipboard API, the share sheet, dragging anything out
+  of the page or dropping anything into it, and the right-click menu but for Copy and Paste. The user can still copy
+  and paste in a text field.
+- It isn't kept awake: covered, minimised or on another desktop, WebKit may slow its timers and stop its drawing. Your
+  main page and its notes never depend on it, so keep all state there.
+
+**The window** is Rig's. Its title is "*Name* (plugin)", whatever the page's `<title>` says. Rig remembers its place and
+size and brings it back onto a screen that is there. `width` and `height` (the page's, in points) are for the first
+time; Rig clamps them to 320×240 … 1600×1200, and `minWidth` and `minHeight` to 320×240 … the size. It is an ordinary
+window: it never floats above Rig's, and can't go full screen. When Rig's own window is full screen, it opens over it.
+
+- **Only the user opens it**, with **Open window** in the header of the plugin's sidebar tab (§9.6) or on its page in
+  Settings › Plugins, both there while the plugin runs. `window.open` works only within **2 seconds** of the user's own
+  input on your panel (a `panel.input`), and one input allows one open; otherwise `refused`.
+- **Esc in the window is PANIC**, as in Perform: Rig takes the key before the page sees it, in a text field too. Rig's
+  menu shortcuts (⌘. ⌘E ⌘R ⌘, …) work in it, and ⌘← / ⌘→ change songs outside a text field. Space and the other keys go
+  to your page; they play no notes.
+- It closes with the plugin's run (Stop, Pause all, Disable, Remove, an update, a crash, Quit), and with Rig's window.
+- If its page crashes, the window closes and the plugin goes on. The third such crash in 10 minutes stops the plugin,
+  as its own third crash would (§6).
+- The Mac app only.
+
+**Calls** (your main page):
+
+- **`window.open {}`** → `null`. Opens it, or brings an open one to the front. `refused`: see above.
+- **`window.close {}`** → `null`, also when none is open.
+- **`window.send {data}`** → `null`. Any JSON value, to the window's page. The whole message must fit in 64 KiB (§8.1).
+  `failed`: no window is open, or its page hasn't loaded. `busy`: its page isn't keeping up (120 messages or 4 MiB
+  waiting).
+
+**Events** (§10): **`window.opened {}`** when the page has loaded and can be sent to: send it what it should show.
+**`window.closed {reason}`**: `user`, `plugin` (`window.close`), `failed` (the page didn't load within 10 s, or didn't
+pass Rig's checks) or `crash`. **`window.message {data}`**: what the page sent; Rig drops them over the rate, and when
+your main page isn't keeping up. Nothing is sent when the run itself ends.
+
+**Rates:** `window.send` 60 a second, burst 120; `window.open` and `window.close` together 2 a second, burst 4; the
+page's `send` 60 a second, burst 120 (§12).
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -755,6 +820,9 @@ snapshots or notes, never touches a setlist the user made, and never selects a s
 | `play.stopped` | `{reason}` | Rig ended your play session and released its notes: `player`, `panic`, `audio`, `page` (API 1.1, §9.5) |
 | `play.released` | `{reason}` | Rig released your notes and the session goes on: `song` (API 1.1) |
 | `play.player` | `{playing}` | The player started or stopped playing, with "Keep playing quietly while I play" on (API 1.1) |
+| `window.opened` | none | Your window's page has loaded (API 1.2, §9.8) |
+| `window.closed` | `{reason}` | Your window closed: `user`, `plugin`, `failed`, `crash` (API 1.2) |
+| `window.message` | `{data}` | Your window's page sent something (API 1.2) |
 | `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
 
 `state.*` events are sent at once, coalesced to at most 20 a second per topic.
@@ -787,8 +855,9 @@ A failed call's result carries `error: {code, message}`. `message` is for people
 | `timeout` | Took too long |
 | `api-version` | The other side speaks a different API version |
 | `stopped` | The plugin is stopping: Rig has sent `stop`, so the call won't run (`storage.get`/`storage.set` still do, §6) |
+| `refused` | Only the user can start this: `window.open` without their input just before (API 1.2, §9.8) |
 
-This is **1.0's set**: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
+This is 1.0's set and 1.2's `refused`: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
 `RigError` whose `code` is one of these (an unknown code becomes `failed`).
 
 ## 12. Rate limits
@@ -816,6 +885,9 @@ This is **1.0's set**: later minors may add codes, so treat one you don't know a
 | `net.ws` (integrations) | 4 sockets, 50 messages a second; each message must fit in a 64 KiB message |
 | `net.http` (integrations) | 1 a second, 30 a minute, 15 s each |
 | `setlist.set` + `setlist.undo` (API 1.1) | 1 a second, burst 3, together |
+| `window.send` (API 1.2) | 60 a second, burst 120; at most 120 messages or 4 MiB waiting for the window's page (`busy`) |
+| `window.open` + `window.close` (API 1.2) | 2 a second, burst 4, together |
+| The window page's `send` (API 1.2) | 60 a second, burst 120; more is dropped |
 | Your page's own requests (`rig-plugin://`) | the first request for each file, and for `/`, free; others 20 a second, burst 100; 2 file reads at once (§12.1) |
 
 Anything over a limit answers `rate-limited` (or `too-large` for sizes).
@@ -855,6 +927,8 @@ at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also 
   way. `rig.panel` also checks the items before sending (§9.6), and `rig.setSettings` the shape of `values`, so a
   mistake fails at once, without a message. (The SDK can't check values against their fields: it doesn't see the
   manifest. Rig does.)
+- `window.send` (API 1.2): a bucket of 54 a second, burst 108. Past it, or with no window open, `rig.window.send` rejects
+  at once without a message (`rate-limited`, `failed`): a late frame is no use.
 - `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
   `rate-limited`. (PL7 decides.)
 
@@ -910,6 +984,7 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `notify` | importer, integration | `true`: toasts through `ui.notify` |
 | `play` | integration | `true`: play notes on the user's instruments within Rig's caps (API 1.1, Rig 2.2; §9.5) |
 | `setlist` | integration (API 1.1) | `true`: build setlists from library songs and set their keys (§9.7) |
+| `window` | integration (API 1.2) | `true`: a window of its own, with a `window` block (§9.8) |
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
@@ -935,6 +1010,10 @@ tokens and trust.
 - **1.1** (Rig 2.2) adds the `play` permission, `play.start` / `play.notes` / `play.stop` and the `play.*` events.
   A manifest that asks for `play` must say `"api": "1.1"` (Rig refuses `play` in a 1.0 manifest) and should say
   `"minRig": "2.2.0"` (`rigp validate` requires it). With the SDK, pass `api: '1.1'` to `new RigPlugin()`.
+- **1.2** (Rig 2.3) adds the `window` permission and manifest block, `window.open` / `window.close` / `window.send`, the
+  `window.*` events and the error code `refused`. A manifest that asks for `window` must say `"api": "1.2"` (Rig refuses
+  `window` in an older one) and should say `"minRig": "2.3.0"` (`rigp validate` requires it). With the SDK, pass
+  `api: '1.2'` to `createPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 
