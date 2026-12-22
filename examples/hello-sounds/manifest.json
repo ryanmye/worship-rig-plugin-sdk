@@ -1,0 +1,21 @@
+{
+  "api": "1.2",
+  "id": "org.example.hello-sounds",
+  "name": "Hello Sounds",
+  "version": "0.1.0",
+  "author": "Example Author",
+  "description": "Wind and a bell from Rig, with sounds of your own beside them.",
+  "kind": "integration",
+  "minRig": "2.3.0",
+  "entry": "main.js",
+  "license": "MIT",
+  "permissions": { "sounds": true, "panel": true },
+  "panel": { "title": "Sounds" },
+  "integration": {},
+  "sounds": [
+    { "id": "wind", "file": "sounds/wind.wav", "label": "Wind", "loop": true, "gain": 0.8,
+      "credit": "Synthesized by make-sounds.mjs (MIT)" },
+    { "id": "bell", "file": "sounds/bell.wav", "label": "Bell",
+      "credit": "Synthesized by make-sounds.mjs (MIT)" }
+  ]
+}

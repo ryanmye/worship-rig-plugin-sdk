@@ -78,7 +78,7 @@ test('error codes: api.md = messages schema = SDK', () => {
   const doc = table(api, '### 11.1 Error codes').map((r) => ticked(r[0]));
   assert.deepEqual(sorted(doc), sorted(messages.$defs.errorCode.enum));
   assert.deepEqual(sorted(ERROR_CODES), sorted(doc));
-  assert.equal(doc.length, 14);
+  assert.equal(doc.length, 15); // 1.0's 14 and 1.2's refused
 });
 
 test('manifest fields and setting types: api.md = manifest schema', () => {
@@ -113,7 +113,7 @@ test('SDK limits match the schema and the spec', () => {
   assert.equal(messages.$defs['args.ui.notify'].properties.text.maxLength, LIMITS.notifyText);
   assert.ok(api.includes('**64 KiB** (65 536 bytes'));
   assert.equal(LIMITS.messageBytes, 65536);
-  assert.equal(API_VERSION, '1.1');
+  assert.equal(API_VERSION, '1.3');
   assert.equal(RIGP_API, API_VERSION);
   assert.ok(api.startsWith(`# Worship Rig plugin API ${API_VERSION}`));
 });
