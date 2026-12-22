@@ -1,4 +1,4 @@
-# Worship Rig plugin API 1.3
+# Worship Rig plugin API 1.4
 
 Status: **1.3**, for Worship Rig 2.4. **1.3 adds to 1.2's `play` permission** (§9.5): a note's own fade-in, `fade` in
 `play.notes`, and `play.level`, the level of your own notes. **1.2** (Rig 2.3) **added two permissions to 1.1:** `window` (an integration may have a window of
@@ -405,6 +405,11 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `sounds.stop` | plugin → host | integration (API 1.2) | `sounds` |
 | `sounds.import` | plugin → host | integration (API 1.2) | `sounds` |
 | `sounds.remove` | plugin → host | integration (API 1.2) | `sounds` |
+| `songs.make` | plugin → host | integration (API 1.4) | `songs` |
+| `songs.list` | plugin → host | integration (API 1.4) | `songs` |
+| `songs.read` | plugin → host | integration (API 1.4) | `songs` |
+| `songs.remove` | plugin → host | integration (API 1.4) | `songs` |
+| `instruments.find` | plugin → host | integration (API 1.4) | `songs` |
 
 A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
 
@@ -916,6 +921,93 @@ Files are read as they play, so a sound starts a moment after the call (about 0.
 **Rates:** `sounds.play` and `.stop` together 4 a second, burst 12; `sounds.set` 20, burst 40; `sounds.list`, `.import` and
 `.remove` together 2, burst 6 (§12). The Mac app only.
 
+### 9.10 Songs of its own (API 1.4, Rig 2.5)
+
+Needs the `songs` permission (integrations, `"api": "1.4"`, `"minRig": "2.5.0"`). A plugin describes a song, instruments and
+settings, and Rig makes it in the user's library with the instruments that are there. The description is plain JSON, so a
+mood can be a text file that sounds the same on another Mac. The songs are the plugin's own: it never sees, changes or
+removes any other song, never puts one in a setlist and never selects one (that is the `selectSong` action).
+
+- **`songs.make {name, song, force?}`** → `{id, created, missing}`.
+  - `name`: 1 to 60 characters (Rig cleans it like other plugin text). A song of this name that **this plugin** made is
+    replaced, and keeps its id and its setlists; otherwise a new song goes at the end of the library. A song of that name
+    that isn't this plugin's → `busy`.
+  - `missing`: `[{place, wanted, used?}]`, the places that didn't get their first wish. `place` is the index in `places`,
+    `wanted` the first wish as you sent it, `used` `{id, name, kind, by}` what plays there instead, found by its `id`,
+    `name` or `kind`. Without `used` nothing fitted: the place is empty and the others keep their numbers.
+  - When no place can be filled: `{id: null, created: false, missing}`, and nothing is made or changed.
+  - The user has changed the song → **`edited`**, and theirs stays. `force: true` replaces it all the same, only within 2 s
+    of the user's own input on your panel or window, once per input (else `refused`): ask them, then send it.
+  - Making the same song again changes nothing and shows nothing.
+- **`songs.list {}`** → `{songs: [{id, name, edited}], max}`: your own, in the library's order.
+- **`songs.read {id}`** → `{id, name, edited, song}`: the song as it is now, the user's changes included, in the same format.
+  Each place's `instrument` is one wish `{id, name, kind}`. You can send `song` back to `songs.make` as it is.
+- **`songs.remove {id}`** → null. `edited`: the user has changed it. `busy`: it is on Perform now, or in a setlist you didn't
+  make.
+- **`instruments.find {name?, kind?, limit?}`** → `{instruments: [{id, name, kind, pack}], more}`. Every word of `name` has to
+  be in the name (case and accents don't count); an exact name comes first, then names that start with it. `limit` 1 to 50
+  (default 50); `more` when there were others. `pack` is `Worship Rig` for the built-in ones, else the library or folder
+  the instrument came from.
+
+**The song.** Only `places` is needed. A field Rig doesn't know, or one of the wrong type, is `invalid`. A number out of its
+range is brought into it, as when a song file is imported.
+
+| Field | What |
+|---|---|
+| `key` | A key name (`D`, `Bb`, `F#m`; default `C`): what the band hears and the hands play |
+| `tempo` | 30 to 300, or null for none (the default) |
+| `volume` | The song's master level, 0 to 2, 1 = 0 dB (default 0.501, −6 dB) |
+| `notes` | Plain text, at most 2,000 characters |
+| `places` | 1 to 16 places, below |
+| `fx` | `reverb {size, damp, predelay, level, lowCut, highCut}`, `delay {time, feedback, pingpong, tone, sync, level}`, `chorus {rate, depth, level}`, `lofi {amount, wow, flutter, crackle, bits, tone, saturation}`, `eq {low, mid, high}` (dB), `comp {amount}` |
+
+A place:
+
+| Field | What (default) |
+|---|---|
+| `instrument` | Needed: 1 to 8 wishes in order, below |
+| `level` | 0 to 2, 1 = 0 dB (0.8) |
+| `muted` | true or false; `level` is kept beside it (false) |
+| `pan`, `width` | −1 to 1 (0); 0 to 1.5 (1, the instrument's own) |
+| `octave`, `transpose` | −2 to 2; −12 to 12 semitones (0) |
+| `range` | `[low, high]`, MIDI notes 0 to 127 (`[0, 127]`) |
+| `velocity` | `soft`, `normal`, `hard`, `fixed`, `custom` (`normal`); `fixedVelocity` 1 to 127 (100) and `touch {shape, min, max, top}` go with the last two |
+| `mono` | `off`, `lowest`, `highest` (`off`) |
+| `sustain`, `pedalHold` | true or false (true); 2 to 30 s or `"natural"` |
+| `attack`, `release` | A fade-in, 0 to 8 s (0; sampled instruments); 0.05 to 8 s (the instrument's own) |
+| `sends` | `{reverb, delay, chorus}`, 0 to 1 (0) |
+| `eq` | `low`, `high` (dB), `cutHz`, `hiCutHz`, and the bands `b1` to `b8` `{on, type, hz, db, q}`; also Rig's older rows `lowHz`, `mid1`, `mid1Hz`, `mid1Q`, `mid2`, `mid2Hz`, `mid2Q`, `highHz` |
+| `params` | The instrument's own controls, `{key: number or true/false}`, by the keys `songs.read` shows. They belong to the first wish: with any other instrument, and for a key it doesn't have, they are dropped |
+| `empty` | true: a place left empty on purpose, never `missing` (its `instrument` is ignored) |
+
+**A wish** is `{id?, name?, kind?}` with at least one of them. Rig tries the first wish's `id`, then its `name`, then its
+`kind`, then the next wish. `id` is what `instruments.find` answers (`synth:warm-pad`). `name` is the whole display name,
+whatever its case and accents. `kind` is one of these words, which the `song` topic's `places[].kind` uses too:
+
+`piano` `keys` `organ` `pad` `synth` `lead` `bells` `guitar` `bass` `strings` `choir` `wind` `plucked` `percussion` `drone`
+`other`. (`wind`, `plucked`, for harp, koto, zither and their like, and `percussion` are new in Rig 2.5. Treat a word you
+don't know as `other`.)
+
+When several fit, Rig's built-in instruments come first, in Rig's own order, then the user's by name: the same library
+gives the same answer every time. Name an instrument exactly and end the list with a kind, so the song plays everywhere.
+
+**Whose changes count.** Anything the user changes in the song makes it `edited`, except what moves while playing: its key,
+its tempo, its master volume and its drone. Those never block a replace, and a replace keeps each one the user has moved
+(`force` sets key, tempo and volume back to yours). A song the user renames is still yours, and `edited`; one they
+duplicate is theirs.
+
+**What the format has no word for**: drones, charts, snapshots, wheels and pedals, outputs, keyboards, and anything that
+names a file or an address. `songs.read` leaves them out.
+
+- Rig shows each new, replaced or removed song with an **Undo** button. The song's ⋯ menu says which plugin made it, and the
+  plugin's page in Settings lists its songs. Removing the plugin keeps them.
+- **Errors:** `invalid`, `too-large` (over 16 places, 8 wishes, 64 `params` or 2,000 characters of notes; a 65th song; a full
+  library), `busy`, `edited`, `refused`, `locked` (`songs.make` and `songs.remove` under Perform Lock; the others keep
+  working), `failed` (the library is read-only, or the instruments aren't loaded yet), `no-permission`, `rate-limited`,
+  `stopped`.
+- **Rate:** `songs.make` and `songs.remove` together 2 a second, burst 4; `songs.list`, `songs.read` and `instruments.find`
+  together 4 a second, burst 16 (§12).
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -971,9 +1063,10 @@ A failed call's result carries `error: {code, message}`. `message` is for people
 | `timeout` | Took too long |
 | `api-version` | The other side speaks a different API version |
 | `stopped` | The plugin is stopping: Rig has sent `stop`, so the call won't run (`storage.get`/`storage.set` still do, §6) |
-| `refused` | Only the user can start this: `window.open` or `sounds.import` without their input just before (API 1.2, §9.8, §9.9); also removing a sound that came with the plugin |
+| `refused` | Only the user can start this: `window.open` or `sounds.import` without their input just before (API 1.2, §9.8, §9.9); also removing a sound that came with the plugin; `songs.make` with `force` (API 1.4, §9.10) |
+| `edited` | The user has changed the song this plugin made, so it stays as it is (API 1.4, §9.10) |
 
-This is 1.0's set and 1.2's `refused`: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
+This is 1.0's set, 1.2's `refused` and 1.4's `edited`: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
 `RigError` whose `code` is one of these (an unknown code becomes `failed`).
 
 ## 12. Rate limits
@@ -1008,6 +1101,8 @@ This is 1.0's set and 1.2's `refused`: later minors may add codes, so treat one 
 | `sounds.play` + `sounds.stop` (API 1.2) | 4 a second, burst 12, together; 6 sounds at once (`busy`) |
 | `sounds.set` (API 1.2) | 20 a second, burst 40 |
 | `sounds.list` + `sounds.import` + `sounds.remove` (API 1.2) | 2 a second, burst 6, together |
+| `songs.make` + `songs.remove` (API 1.4) | 2 a second, burst 4, together; 64 songs a plugin |
+| `songs.list` + `songs.read` + `instruments.find` (API 1.4) | 4 a second, burst 16, together |
 | Your page's own requests (`rig-plugin://`) | the first request for each file, and for `/`, free; others 20 a second, burst 100; 2 file reads at once (§12.1) |
 
 Anything over a limit answers `rate-limited` (or `too-large` for sizes).
@@ -1050,6 +1145,7 @@ at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also 
 - `window.send` (API 1.2): a bucket of 54 a second, burst 108. Past it, or with no window open, `rig.window.send` rejects
   at once without a message (`rate-limited`, `failed`): a late frame is no use.
 - `sounds.*` (API 1.2): three buckets at 90 % of Rig's; a call past one waits its turn, in order.
+- `songs.*` and `instruments.find` (API 1.4): two buckets at 90 % of Rig's, the same way.
 - `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
   `rate-limited`. (PL7 decides.)
 
@@ -1107,8 +1203,10 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `setlist` | integration (API 1.1) | `true`: build setlists from library songs and set their keys (§9.7) |
 | `window` | integration (API 1.2) | `true`: a window of its own, with a `window` block (§9.8) |
 | `sounds` | integration (API 1.2) | `true`: play recordings, its own (the `sounds` list) and ones the user adds (§9.9) |
+| `songs` | integration (API 1.4) | `true`: make songs of its own in the library, and see which instruments there are (§9.10) |
 
-**Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
+**Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do), but for
+the setlists and songs of its own that `setlist` and `songs` give it;
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
 or the Mac's own addresses over `net`, except a `lan` entry's declared port that isn't Rig's own (Rig 2.1;
 [`permissions.md`](permissions.md#net)); Rig's own window or data; paths outside a granted handle; remote pairing,
@@ -1140,6 +1238,10 @@ tokens and trust.
 - **1.3** (Rig 2.4) adds `fade` to `play.notes` events (§9.5) and `play.level`; `play.start`'s `caps` gain
   `fadeMax`, `level` and `levelMax`. A plugin that uses them must say `"api": "1.3"` and `"minRig": "2.4.0"` (`rigp validate` requires the two together). With the SDK, pass
   `api: '1.3'` to `createPlugin()`.
+- **1.4** (Rig 2.5) adds the `songs` permission, `songs.make` / `.list` / `.read` / `.remove`, `instruments.find`, the error
+  code `edited`, and three words for a place's `kind`: `wind`, `plucked`, `percussion`. A manifest that asks for `songs`
+  must say `"api": "1.4"` (Rig refuses it in an older one) and `"minRig": "2.5.0"` (`rigp validate` requires the two
+  together). With the SDK, pass `api: '1.4'` to `createPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 

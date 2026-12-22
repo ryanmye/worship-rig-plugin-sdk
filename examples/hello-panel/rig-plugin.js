@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ryan Ye
 //
-// rig-plugin.js: the Worship Rig plugin SDK, API 1.2 (1.0 and 1.1 plugins work unchanged). One ES module, zero dependencies.
+// rig-plugin.js: the Worship Rig plugin SDK, API 1.4 (older plugins work unchanged). One ES module, zero dependencies.
 //
 // It wraps the message channel described in spec/api.md: request/response calls with ids and timeouts, events,
 // typed errors (RigError), settings access, ping/pong, and the stop/bye handshake. It runs inside Rig's hidden
@@ -36,12 +36,18 @@
 // and the `sounds` permission in the manifest, and `api: '1.2'` here,
 //   await rig.sounds.play('rain', { gain: 0.5, fade: 4 });   await rig.sounds.stop('rain', { fade: 8 });
 //   rig.panel.onInput('add', () => rig.sounds.import());   rig.sounds.onChanged(async () => draw(await rig.sounds.list()));
+//
+// API 1.4 (Rig 2.5) adds `songs` (spec/api.md §9.10), songs of the plugin's own in the user's library: with "api": "1.4"
+// and the `songs` permission in the manifest, and `api: '1.4'` here,
+//   const { id, missing } = await rig.songs.make('Harbour', { key: 'D', places: [{ instrument: [{ kind: 'pad' }] }] });
+//   const { song } = await rig.songs.read(id);   const { instruments } = await rig.instruments.find({ kind: 'wind' });
 
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.3';
+export const API_VERSION = '1.4';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
- * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`) passes it as `api`.
+ * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`)
+ * or "1.4" (`songs`) passes it as `api`.
  */
 export const DEFAULT_API = '1.0';
 
@@ -97,6 +103,11 @@ export const METHODS = Object.freeze({
   'sounds.stop': 'plugin',
   'sounds.import': 'plugin',
   'sounds.remove': 'plugin',
+  'songs.make': 'plugin',
+  'songs.list': 'plugin',
+  'songs.read': 'plugin',
+  'songs.remove': 'plugin',
+  'instruments.find': 'plugin',
 });
 
 /** Event names. state.<topic> events come from rig.subscribe. */
@@ -207,6 +218,119 @@ export function checkSetlist(args) {
   return null;
 }
 
+/** API 1.4 `songs`: Rig's limits, and the SDK's own buckets at 90 %. */
+export const SONG_LIMITS = Object.freeze({ perPlugin: 64, nameMax: 60, notesMax: 2000, places: 16, wishes: 8, params: 64,
+  textMax: 300, findMax: 50, writePerSecond: 2, writeBurst: 4, readPerSecond: 4, readBurst: 16, sdkWritePerSecond: 1.8,
+  sdkWriteBurst: 3, sdkReadPerSecond: 3.6, sdkReadBurst: 14 });
+const BAND = { on: 'b', type: ['off', 'lowshelf', 'peak', 'highshelf', 'notch', 'lowcut', 'highcut'], hz: 'n',
+  db: 'n', q: 'n' };
+/**
+ * API 1.4 `songs`: the rows of a song a plugin writes (spec/api.md §9.10). 'n' a number, 'b' true or false, a list the
+ * words it takes ('#': a number too).
+ */
+export const SONG_FORMAT = Object.freeze({
+  place: {
+    level: 'n', pan: 'n', width: 'n', octave: 'n', transpose: 'n', velocity: ['soft', 'normal', 'hard', 'fixed',
+    'custom'], mono: ['off', 'lowest', 'highest'], sustain: 'b', pedalHold: ['natural', '#'], attack: 'n',
+    release: 'n', sends: { reverb: 'n', delay: 'n', chorus: 'n' }, touch: { shape: 'n', min: 'n', max: 'n',
+    top: 'n' },
+    eq: { low: 'n', high: 'n', lowHz: 'n', mid1: 'n', mid1Hz: 'n', mid1Q: 'n', mid2: 'n', mid2Hz: 'n', mid2Q: 'n',
+      highHz: 'n', cutHz: 'n', hiCutHz: 'n', b1: BAND, b2: BAND, b3: BAND, b4: BAND, b5: BAND, b6: BAND, b7: BAND,
+      b8: BAND },
+  },
+  fx: {
+    reverb: { size: 'n', damp: 'n', predelay: 'n', level: 'n', lowCut: 'n', highCut: 'n' },
+    delay: { time: 'n', feedback: 'n', pingpong: 'b', tone: 'n', sync: ['off', '1/4', '1/8d', '1/8'], level: 'n' },
+    chorus: { rate: 'n', depth: 'n', level: 'n' },
+    lofi: { amount: 'n', wow: 'n', flutter: 'n', crackle: 'n', bits: 'n', tone: 'n', saturation: 'n' },
+    eq: { low: 'n', mid: 'n', high: 'n' },
+    comp: { amount: 'n' },
+  },
+  kinds: ['piano', 'keys', 'organ', 'pad', 'synth', 'lead', 'bells', 'guitar', 'bass', 'strings', 'choir', 'wind',
+    'plucked', 'percussion', 'drone', 'other'],
+});
+
+const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+/** Why `v` doesn't fit a row (or an object of rows) of SONG_FORMAT, or null. */
+function misfit(v, shape, at) {
+  if (Array.isArray(shape)) {
+    if (typeof v === 'string' && v !== '#' && shape.includes(v)) return null;
+    if (shape.includes('#') && isNumber(v)) return null;
+    return `${at}: one of ${shape.filter((x) => x !== '#').join(', ')}`;
+  }
+  if (shape === 'b') return typeof v === 'boolean' ? null : `${at}: true or false`;
+  if (shape === 'n') return isNumber(v) ? null : `${at}: a number`;
+  if (!isPlainObject(v)) return `${at}: an object`;
+  for (const [k, x] of Object.entries(v)) {
+    const why = Object.hasOwn(shape, k) ? misfit(x, shape[k], `${at}.${k}`) : `${at}: unknown field ${k}`;
+    if (why) return why;
+  }
+  return null;
+}
+
+/**
+ * The checks of a song before it is sent (spec/api.md §9.10): null when Rig will take its shape, else why. Rig checks it
+ * again, and it alone knows the library and the instruments.
+ * @param {*} song
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkSong(song) {
+  const L = SONG_LIMITS;
+  const bad = (message, code = 'invalid') => ({ code, message });
+  if (!isPlainObject(song)) return bad('song: an object');
+  for (const k of Object.keys(song)) {
+    if (!['key', 'tempo', 'volume', 'notes', 'places', 'fx'].includes(k)) return bad(`song: unknown field ${k}`);
+  }
+  if (song.key !== undefined && !(typeof song.key === 'string' && SETLIST_KEY_RE.test(song.key))) {
+    return bad('song.key: a key name like G, Bb or F#m');
+  }
+  if (song.tempo !== undefined && song.tempo !== null && !isNumber(song.tempo)) return bad('song.tempo: a number');
+  if (song.volume !== undefined && !isNumber(song.volume)) return bad('song.volume: a number');
+  if (song.notes !== undefined) {
+    if (typeof song.notes !== 'string') return bad('song.notes: text');
+    if (song.notes.length > L.notesMax) return bad(`song.notes: at most ${L.notesMax} characters`, 'too-large');
+  }
+  if (!Array.isArray(song.places) || !song.places.length) return bad(`song.places: 1 to ${L.places} places`);
+  if (song.places.length > L.places) return bad(`song.places: at most ${L.places}`, 'too-large');
+  for (let i = 0; i < song.places.length; i++) {
+    const at = `places[${i}]`;
+    if (!isPlainObject(song.places[i])) return bad(`${at}: an object`);
+    const { instrument, empty, muted, range, fixedVelocity, params, ...rows } = song.places[i];
+    if (!Array.isArray(instrument) || !instrument.length) return bad(`${at}.instrument: a list of wishes`);
+    if (instrument.length > L.wishes) return bad(`${at}.instrument: at most ${L.wishes} wishes`, 'too-large');
+    for (const [j, w] of instrument.entries()) {
+      const wat = `${at}.instrument[${j}]`;
+      if (!isPlainObject(w) || !Object.keys(w).length || Object.keys(w).some((k) => !['id', 'name', 'kind'].includes(k))) {
+        return bad(`${wat}: {id?, name?, kind?}, at least one of them`);
+      }
+      for (const k of ['id', 'name']) {
+        if (w[k] !== undefined && !isWishText(w[k])) return bad(`${wat}.${k}: 1 to ${L.textMax} characters`);
+      }
+      if (w.kind !== undefined && !SONG_FORMAT.kinds.includes(w.kind)) return bad(`${wat}.kind: no such kind`);
+    }
+    for (const [k, v] of [['empty', empty], ['muted', muted]]) {
+      if (v !== undefined && typeof v !== 'boolean') return bad(`${at}.${k}: true or false`);
+    }
+    if (range !== undefined && !(Array.isArray(range) && range.length === 2 && range.every(isNumber))) {
+      return bad(`${at}.range: [low, high]`);
+    }
+    if (fixedVelocity !== undefined && !isNumber(fixedVelocity)) return bad(`${at}.fixedVelocity: a number`);
+    if (params !== undefined) {
+      if (!isPlainObject(params)) return bad(`${at}.params: an object`);
+      const all = Object.entries(params);
+      if (all.length > L.params) return bad(`${at}.params: at most ${L.params}`, 'too-large');
+      if (all.some(([k, v]) => !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) || !(typeof v === 'boolean' || isNumber(v)))) {
+        return bad(`${at}.params: a control's key with a number, true or false`);
+      }
+    }
+    const why = misfit(rows, SONG_FORMAT.place, at);
+    if (why) return bad(why);
+  }
+  const why = song.fx === undefined ? null : misfit(song.fx, SONG_FORMAT.fx, 'fx');
+  return why ? bad(why) : null;
+}
+const isWishText = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= SONG_LIMITS.textMax;
+
 /** API 1.2 `window` (spec/api.md §9.8): Rig's bucket for window.send, and the SDK's own at 90 %. */
 export const WINDOW_LIMITS = Object.freeze({ sendPerSecond: 60, sendBurst: 120, sdkSendPerSecond: 54,
   sdkSendBurst: 108 });
@@ -240,7 +364,8 @@ export function checkSoundArgs(what, args) {
 
 /** Error codes a result can carry. */
 export const ERROR_CODES = Object.freeze(['invalid', 'locked', 'mac-only', 'rate-limited', 'too-large', 'failed',
-  'no-permission', 'unknown-method', 'scope', 'busy', 'cancelled', 'timeout', 'api-version', 'stopped', 'refused']);
+  'no-permission', 'unknown-method', 'scope', 'busy', 'cancelled', 'timeout', 'api-version', 'stopped', 'refused',
+  'edited']);
 
 /** Limits the SDK applies before sending (spec/api.md §12). */
 export const LIMITS = Object.freeze({
@@ -638,7 +763,7 @@ export function webkitChannel(g = globalThis) {
  * @param {string} opts.id the manifest id
  * @param {string} opts.version the manifest version
  * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; "1.1" for `play`, `panel`,
- *   `setlist`; "1.2" for `window` and `sounds`)
+ *   `setlist`; "1.2" for `window` and `sounds`; "1.4" for `songs`)
  * @param {{send: Function, onMessage: Function}} [opts.channel] default: webkitChannel()
  * @param {(from: number, to: number, values: object) => object|Promise<object>} [opts.migrate] settings migration
  * @param {number} [opts.callTimeoutMs] default timeout for calls (30 s; none for convert and out.commit)
@@ -692,6 +817,11 @@ export class RigPlugin {
     this._panelPace['sounds.set'] = turn(S.sdkSetBurst, S.sdkSetPerSecond);
     this._panelPace['sounds.list'] = this._panelPace['sounds.remove'] = turn(S.sdkListBurst, S.sdkListPerSecond);
     this._panelPace['sounds.import'] = this._panelPace['sounds.list'];
+    // API 1.4 songs: one for .make and .remove, one for the calls that only read
+    const G = SONG_LIMITS;
+    this._panelPace['songs.make'] = this._panelPace['songs.remove'] = turn(G.sdkWriteBurst, G.sdkWritePerSecond);
+    this._panelPace['songs.list'] = this._panelPace['songs.read'] = turn(G.sdkReadBurst, G.sdkReadPerSecond);
+    this._panelPace['instruments.find'] = this._panelPace['songs.list'];
     this._bucket = new TokenBucket(LIMITS.sdkMessageBurst, LIMITS.sdkMessagesPerSecond);
     this._logBucket = new TokenBucket(LIMITS.logBurst, LIMITS.logPerSecond);
     this._notifyBucket = new TokenBucket(LIMITS.notifyBurst, LIMITS.notifyPerSecond);
@@ -837,6 +967,51 @@ export class RigPlugin {
         return this.call('setlist.set', args);
       },
       undo: () => this.call('setlist.undo', {}),
+    };
+  }
+
+  /**
+   * API 1.4 `songs` (spec/api.md §9.10; needs the `songs` permission and `api: '1.4'`): songs of the plugin's own in the
+   * user's library. Rig finds the instruments and never touches another song.
+   *   make(name, song, o?) → {id, created, missing: [{place, wanted, used?}]}   checked here first (invalid / too-large).
+   *                          id null: none of its instruments are here. `busy`: the user has a song of that name.
+   *                          `edited`: the user has changed yours; o.force: true replaces it all the same, only just
+   *                          after the user's own input on your panel or window (`refused`)
+   *   list()               → {songs: [{id, name, edited}], max}   your own
+   *   read(id)             → {id, name, edited, song}   as it is now, to send to make() again or to save
+   *   remove(id)           → null   `edited`, or `busy` while it is on Perform or in a setlist that isn't yours
+   */
+  get songs() {
+    const byId = (what, id) => (typeof id === 'string' && id ? this.call(`songs.${what}`, { id })
+      : Promise.reject(new RigError('invalid', `songs.${what}: a song's id`)));
+    return {
+      make: (name, song, o) => {
+        const bad = typeof name !== 'string' || !name.trim()
+          ? { code: 'invalid', message: `name: 1 to ${SONG_LIMITS.nameMax} characters` } : checkSong(song);
+        if (bad) return Promise.reject(new RigError(bad.code, `songs.make: ${bad.message}`));
+        return this.call('songs.make', { name, song, ...(isPlainObject(o) && o.force === true ? { force: true } : {}) });
+      },
+      list: () => this.call('songs.list', {}),
+      read: (id) => byId('read', id),
+      remove: (id) => byId('remove', id),
+    };
+  }
+
+  /**
+   * API 1.4 (the `songs` permission): what the user has to play.
+   *   find({name?, kind?, limit?}) → {instruments: [{id, name, kind, pack}], more}   at most 50; an exact name first
+   */
+  get instruments() {
+    return {
+      find: (o) => {
+        const a = Object.fromEntries(['name', 'kind', 'limit'].map((k) => [k, isPlainObject(o) ? o[k] : undefined])
+          .filter(([, v]) => v !== undefined));
+        const why = a.name !== undefined && !isWishText(a.name) ? `name: 1 to ${SONG_LIMITS.textMax} characters`
+          : a.kind !== undefined && !SONG_FORMAT.kinds.includes(a.kind) ? 'kind: no such kind'
+            : a.limit !== undefined && !(Number.isInteger(a.limit) && a.limit >= 1 && a.limit <= SONG_LIMITS.findMax)
+              ? `limit: 1 to ${SONG_LIMITS.findMax}` : null;
+        return why ? Promise.reject(new RigError('invalid', `instruments.find: ${why}`)) : this.call('instruments.find', a);
+      },
     };
   }
 
