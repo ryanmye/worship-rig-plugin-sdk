@@ -72,6 +72,12 @@ export const MANIFESTS = {
     sounds: [{ id: 'rain', file: 'sounds/rain.m4a', label: 'Rain', loop: true, gain: 0.8, credit: 'A. Person, CC0' },
       { id: 'thunder-1', file: 'sounds/thunder.wav', label: 'Thunder', credit: 'A. Person, CC0' }],
   },
+  // API 1.4: songs of its own
+  songsIntegration: {
+    api: '1.4', id: 'org.example.moods', name: 'Moods', version: '0.1.0', author: 'Example Author',
+    kind: 'integration', minRig: '2.5.0', entry: 'main.js', license: 'MIT',
+    permissions: { songs: true }, integration: {},
+  },
   panelImporter: {
     api: '1.1', id: 'org.example.panel-importer', name: 'Panel importer', version: '0.1.0', author: 'Example Author',
     kind: 'importer', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
@@ -94,6 +100,32 @@ export const PANEL_ITEMS = [
     { type: 'toggle', id: 'loop', label: 'Loop', value: false }] },
   { type: 'status', id: 'status', text: 'Playing Calm' },
 ];
+
+/** API 1.4: a song with every field the format has. */
+export const SONG = (() => {
+  const band = { on: true, type: 'peak', hz: 400, db: -3, q: 1 };
+  return {
+    key: 'F#m', tempo: 68, volume: 0.6, notes: 'Let it ring.',
+    places: [
+      { instrument: [{ id: 'synth:warm-pad', name: 'Warm Pad', kind: 'pad' }, { kind: 'strings' }], level: 0.5,
+        muted: false, pan: -0.2, width: 1.2, octave: -1, transpose: 0, range: [36, 84], velocity: 'custom',
+        fixedVelocity: 90, touch: { shape: 1, min: 0.1, max: 0.9, top: 120 }, mono: 'off', sustain: true,
+        pedalHold: 'natural', attack: 1.5, release: 3, sends: { reverb: 0.6, delay: 0.1, chorus: 0 },
+        eq: { low: 1, high: -1, lowHz: 120, mid1: 0, mid1Hz: 400, mid1Q: 1, mid2: 0, mid2Hz: 2500, mid2Q: 1,
+          highHz: 6000, cutHz: 80, hiCutHz: 9000, b1: band, b2: band, b3: band, b4: band, b5: band, b6: band, b7: band,
+          b8: band },
+        params: { cutoff: 900, warm: true } },
+      { instrument: [{ kind: 'other' }], empty: true, pedalHold: 8 },
+    ],
+    fx: {
+      reverb: { size: 0.9, damp: 0.4, predelay: 0.02, level: 1, lowCut: 200, highCut: 6000 },
+      delay: { time: 0.5, feedback: 0.3, pingpong: true, tone: 0.5, sync: '1/4', level: 0.8 },
+      chorus: { rate: 0.4, depth: 0.2, level: 1 },
+      lofi: { amount: 0.1, wow: 0.2, flutter: 0.2, crackle: 0, bits: 0.5, tone: 0.5, saturation: 0.1 },
+      eq: { low: 0, mid: 0, high: -2 }, comp: { amount: 0.3 },
+    },
+  };
+})();
 
 const call = (id, method, args) => (args === undefined ? { v: 1, t: 'call', id, method } : { v: 1, t: 'call', id, method, args });
 
@@ -163,6 +195,13 @@ export const MESSAGES = [
   call(43, 'sounds.stop', {}),
   call(44, 'sounds.import', {}),
   call(45, 'sounds.remove', { id: 'u-3f2a' }),
+  call(46, 'songs.make', { name: 'Cavern', song: SONG, force: true }),
+  call(47, 'songs.make', { name: 'Small', song: { tempo: null, places: [{ instrument: [{ kind: 'pad' }] }] } }),
+  call(48, 'songs.list', {}),
+  call(49, 'songs.read', { id: 'song_a1' }),
+  call(50, 'songs.remove', { id: 'song_a1' }),
+  call(51, 'instruments.find', { name: 'flute', kind: 'wind', limit: 5 }),
+  { v: 1, t: 'result', id: 46, ok: false, error: { code: 'edited', message: 'the user has changed it' } },
   { v: 1, t: 'event', name: 'sounds.changed', data: {} },
   { v: 1, t: 'event', name: 'sounds.ended', data: { id: 'thunder-1', reason: 'end' } },
   { v: 1, t: 'event', name: 'sounds.stopped', data: { reason: 'panic' } },
@@ -199,6 +238,12 @@ export const VALUES = [
     next: 'k:100' }],
   ['#/$defs/value.importer.import', { imported: 1, failed: 0 }],
   ['#/$defs/value.setlist.set', { id: 'set:1', created: true, songs: 2, keys: 1 }],
+  ['#/$defs/value.songs.make', { id: 'song_a1', created: true, missing: [{ place: 1, wanted: { name: 'Alto Flute' },
+    used: { id: 'synth:warm-pad', name: 'Warm Pad', kind: 'pad', by: 'kind' } }] }],
+  ['#/$defs/value.songs.list', { songs: [{ id: 'song_a1', name: 'Cavern', edited: false }], max: 64 }],
+  ['#/$defs/value.songs.read', { id: 'song_a1', name: 'Cavern', edited: true, song: SONG }],
+  ['#/$defs/value.instruments.find', { instruments: [{ id: 'synth:warm-pad', name: 'Warm Pad', kind: 'pad',
+    pack: 'Worship Rig' }], more: false }],
   ['#/$defs/value.settings.migrate', { values: { seconds: 120 } }],
 ];
 

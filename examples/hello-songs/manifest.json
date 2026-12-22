@@ -1,0 +1,18 @@
+{
+  "api": "1.4",
+  "id": "com.example.hello-songs",
+  "name": "Hello songs",
+  "version": "1.0.0",
+  "author": "Example Author",
+  "description": "Adds one song to your library from a text, and says which of its instruments you don't have. It shows how a plugin's own songs work.",
+  "kind": "integration",
+  "minRig": "2.5.0",
+  "entry": "main.js",
+  "license": "MIT",
+  "permissions": {
+    "panel": true,
+    "songs": true
+  },
+  "panel": { "title": "Harbour" },
+  "integration": {}
+}
