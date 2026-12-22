@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ryan Ye
 //
-// rig-plugin.js: the Worship Rig plugin SDK, API 1.2 (1.0 and 1.1 plugins work unchanged). One ES module, zero dependencies.
+// rig-plugin.js: the Worship Rig plugin SDK, API 1.4 (older plugins work unchanged). One ES module, zero dependencies.
 //
 // It wraps the message channel described in spec/api.md: request/response calls with ids and timeouts, events,
 // typed errors (RigError), settings access, ping/pong, and the stop/bye handshake. It runs inside Rig's hidden
@@ -36,12 +36,23 @@
 // and the `sounds` permission in the manifest, and `api: '1.2'` here,
 //   await rig.sounds.play('rain', { gain: 0.5, fade: 4 });   await rig.sounds.stop('rain', { fade: 8 });
 //   rig.panel.onInput('add', () => rig.sounds.import());   rig.sounds.onChanged(async () => draw(await rig.sounds.list()));
+//
+// API 1.4 (Rig 2.5) adds `songs` (spec/api.md §9.10), songs of the plugin's own in the user's library: with "api": "1.4"
+// and the `songs` permission in the manifest, and `api: '1.4'` here,
+//   const { id, missing } = await rig.songs.make('Harbour', { key: 'D', places: [{ instrument: [{ kind: 'pad' }] }] });
+//   const { song } = await rig.songs.read(id);   const { instruments } = await rig.instruments.find({ kind: 'wind' });
+//
+// API 1.4 (Rig 2.5) lets a plugin say where its notes and sounds sit round the listener (spec/api.md §9.11): with
+// "api": "1.4" in the manifest and `api: '1.4'` here,
+//   await rig.play.spots([{ id: 'left', az: -62 }]);   await rig.play.notes([{ at, note, vel, dur, spot: 'left' }]);
+//   await rig.sounds.play('rain', { pos: 'around' });   rig.surround.onChanged((mode) => …);
 
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.3';
+export const API_VERSION = '1.4';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
- * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`) passes it as `api`.
+ * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`)
+ * or "1.4" (`songs`) passes it as `api`.
  */
 export const DEFAULT_API = '1.0';
 
@@ -88,6 +99,8 @@ export const METHODS = Object.freeze({
   'play.notes': 'plugin',
   'play.stop': 'plugin',
   'play.level': 'plugin',
+  'play.spots': 'plugin',
+  'surround.set': 'plugin',
   'window.open': 'plugin',
   'window.close': 'plugin',
   'window.send': 'plugin',
@@ -97,6 +110,11 @@ export const METHODS = Object.freeze({
   'sounds.stop': 'plugin',
   'sounds.import': 'plugin',
   'sounds.remove': 'plugin',
+  'songs.make': 'plugin',
+  'songs.list': 'plugin',
+  'songs.read': 'plugin',
+  'songs.remove': 'plugin',
+  'instruments.find': 'plugin',
 });
 
 /** Event names. state.<topic> events come from rig.subscribe. */
@@ -104,7 +122,8 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
   'panel.input', 'panel.shown',
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
   'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player',
-  'window.opened', 'window.closed', 'window.message', 'sounds.changed', 'sounds.ended', 'sounds.stopped']);
+  'window.opened', 'window.closed', 'window.message', 'sounds.changed', 'sounds.ended', 'sounds.stopped',
+  'surround.changed']);
 
 /** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
  * per-call ones before sending, so a mistake fails fast without a round trip. */
@@ -114,12 +133,74 @@ export const PLAY_CAPS = Object.freeze({
   levelMax: 1.5, levelSecMin: 0.05, levelSecMax: 60, cutMin: 1000, cutMax: 20000,
 });
 
-const PLAY_EVENT_KEYS = ['at', 'note', 'vel', 'dur', 'place', 'fade'];
+/** API 1.4: spots and positions (spec/api.md §9.11). */
+export const SURROUND_LIMITS = Object.freeze({ spotsMax: 16, secMin: 1, secMax: 120, elMin: -30, elMax: 75, distMin: 2,
+  distMax: 60, widthMax: 120 });
+/** What the words of a position's `dist` mean, in metres. */
+export const DISTANCES = Object.freeze({ near: 2.5, middle: 6, far: 16, horizon: 45 });
+/** The user's choices. */
+export const SURROUND_MODES = Object.freeze(['off', 'headphones', 'speakers']);
+const SPOT_ID = /^[a-z0-9_-]{1,32}$/;
+const minorOf = (api) => Number(String(api).split('.')[1]);
+
+/**
+ * The checks of a position {az, el?, dist?, width?} (API 1.4, spec/api.md §9.11): null when it is one, else why.
+ * @param {*} p
+ * @param {string[]} [more] other fields it may have
+ * @returns {string|null}
+ */
+export function checkPosition(p, more = []) {
+  const c = SURROUND_LIMITS;
+  const within = (v, lo, hi) => typeof v === 'number' && v >= lo && v <= hi;
+  if (!isPlainObject(p)) return 'a position is {az, el?, dist?, width?}';
+  for (const k of Object.keys(p)) if (!['az', 'el', 'dist', 'width', ...more].includes(k)) return `unknown field ${k}`;
+  if (!within(p.az, -180, 180)) return 'az is -180 to 180 degrees (0 in front, 90 right, 180 behind)';
+  if (p.el !== undefined && !within(p.el, c.elMin, c.elMax)) return `el is ${c.elMin} to ${c.elMax} degrees up`;
+  if (p.dist !== undefined && !(typeof p.dist === 'string' ? Object.hasOwn(DISTANCES, p.dist)
+    : within(p.dist, c.distMin, c.distMax))) {
+    return `dist is near, middle, far, horizon or ${c.distMin} to ${c.distMax} metres`;
+  }
+  if (p.width !== undefined && !within(p.width, 0, c.widthMax)) return `width is 0 to ${c.widthMax} degrees`;
+  return null;
+}
+const badSecs = (v) => v !== undefined
+  && !(typeof v === 'number' && v >= SURROUND_LIMITS.secMin && v <= SURROUND_LIMITS.secMax);
+
+/**
+ * The checks of `play.spots` (API 1.4, spec/api.md §9.11): null when the call may be sent, else why. How many spots the
+ * session has already is Rig's to check.
+ * @param {*} spots [{id, az, el?, dist?, width?}]
+ * @param {number} [secs]
+ * @param {string} [api] the plugin's own API version
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkPlaySpots(spots, secs, api = API_VERSION) {
+  const c = SURROUND_LIMITS;
+  const bad = (message, code = 'invalid') => ({ code, message });
+  if (minorOf(api) < 4) return bad('needs plugin API 1.4 (api: \'1.4\')');
+  if (!Array.isArray(spots) || !spots.length) return bad('spots: a list of 1 or more');
+  if (spots.length > c.spotsMax) return bad(`at most ${c.spotsMax} spots a session`, 'too-large');
+  if (badSecs(secs)) return bad(`secs is ${c.secMin} to ${c.secMax}`);
+  const seen = new Set();
+  for (let i = 0; i < spots.length; i++) {
+    const s = spots[i];
+    if (!isPlainObject(s) || typeof s.id !== 'string' || !SPOT_ID.test(s.id)) {
+      return bad(`spots[${i}]: id is 1 to 32 of a-z, 0-9, _ and -`);
+    }
+    if (seen.has(s.id)) return bad(`spots[${i}]: ${s.id} is there twice`);
+    seen.add(s.id);
+    const why = checkPosition(s, ['id']);
+    if (why) return bad(`spots[${i}]: ${why}`);
+  }
+  return null;
+}
+
+const PLAY_EVENT_KEYS = ['at', 'note', 'vel', 'dur', 'place', 'fade', 'spot'];
 
 /**
  * The per-call checks of `play.notes` (spec/api.md §9.5): null when `events` may be sent, else why.
  * @param {*} events
- * @param {string} [api] the plugin's own API version: `fade` needs 1.3
+ * @param {string} [api] the plugin's own API version: `fade` needs 1.3, `spot` 1.4
  * @returns {{code: string, message: string}|null}
  */
 export function checkPlayEvents(events, api = API_VERSION) {
@@ -130,7 +211,7 @@ export function checkPlayEvents(events, api = API_VERSION) {
   for (let i = 0; i < events.length; i++) {
     const e = events[i];
     const bad = (why) => ({ code: 'invalid', message: `events[${i}]: ${why}` });
-    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur, place?, fade?}');
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return bad('an event is {at, note, vel, dur, place?, fade?, spot?}');
     for (const k of Object.keys(e)) if (!PLAY_EVENT_KEYS.includes(k)) return bad(`unknown field ${k}`);
     if (!num(e.at) || e.at < 0) return bad('at is session seconds, 0 or more');
     if (!Number.isInteger(e.note) || e.note < c.noteMin || e.note > c.noteMax) {
@@ -144,6 +225,10 @@ export function checkPlayEvents(events, api = API_VERSION) {
     if (e.fade !== undefined) {
       if (Number(String(api).split('.')[1]) < 3) return bad('fade needs plugin API 1.3 (api: \'1.3\')');
       if (!num(e.fade) || e.fade < 0 || e.fade > c.fadeMax) return bad(`fade is 0 to ${c.fadeMax} seconds`);
+    }
+    if (e.spot !== undefined) {
+      if (minorOf(api) < 4) return bad('spot needs plugin API 1.4 (api: \'1.4\')');
+      if (typeof e.spot !== 'string' || !SPOT_ID.test(e.spot)) return bad('spot is the id of a spot of play.spots');
     }
   }
   return null;
@@ -207,6 +292,119 @@ export function checkSetlist(args) {
   return null;
 }
 
+/** API 1.4 `songs`: Rig's limits, and the SDK's own buckets at 90 %. */
+export const SONG_LIMITS = Object.freeze({ perPlugin: 64, nameMax: 60, notesMax: 2000, places: 16, wishes: 8, params: 64,
+  textMax: 300, findMax: 50, writePerSecond: 2, writeBurst: 4, readPerSecond: 4, readBurst: 16, sdkWritePerSecond: 1.8,
+  sdkWriteBurst: 3, sdkReadPerSecond: 3.6, sdkReadBurst: 14 });
+const BAND = { on: 'b', type: ['off', 'lowshelf', 'peak', 'highshelf', 'notch', 'lowcut', 'highcut'], hz: 'n',
+  db: 'n', q: 'n' };
+/**
+ * API 1.4 `songs`: the rows of a song a plugin writes (spec/api.md §9.10). 'n' a number, 'b' true or false, a list the
+ * words it takes ('#': a number too).
+ */
+export const SONG_FORMAT = Object.freeze({
+  place: {
+    level: 'n', pan: 'n', width: 'n', octave: 'n', transpose: 'n', velocity: ['soft', 'normal', 'hard', 'fixed',
+    'custom'], mono: ['off', 'lowest', 'highest'], sustain: 'b', pedalHold: ['natural', '#'], attack: 'n',
+    release: 'n', sends: { reverb: 'n', delay: 'n', chorus: 'n' }, touch: { shape: 'n', min: 'n', max: 'n',
+    top: 'n' },
+    eq: { low: 'n', high: 'n', lowHz: 'n', mid1: 'n', mid1Hz: 'n', mid1Q: 'n', mid2: 'n', mid2Hz: 'n', mid2Q: 'n',
+      highHz: 'n', cutHz: 'n', hiCutHz: 'n', b1: BAND, b2: BAND, b3: BAND, b4: BAND, b5: BAND, b6: BAND, b7: BAND,
+      b8: BAND },
+  },
+  fx: {
+    reverb: { size: 'n', damp: 'n', predelay: 'n', level: 'n', lowCut: 'n', highCut: 'n' },
+    delay: { time: 'n', feedback: 'n', pingpong: 'b', tone: 'n', sync: ['off', '1/4', '1/8d', '1/8'], level: 'n' },
+    chorus: { rate: 'n', depth: 'n', level: 'n' },
+    lofi: { amount: 'n', wow: 'n', flutter: 'n', crackle: 'n', bits: 'n', tone: 'n', saturation: 'n' },
+    eq: { low: 'n', mid: 'n', high: 'n' },
+    comp: { amount: 'n' },
+  },
+  kinds: ['piano', 'keys', 'organ', 'pad', 'synth', 'lead', 'bells', 'guitar', 'bass', 'strings', 'choir', 'wind',
+    'plucked', 'percussion', 'drone', 'other'],
+});
+
+const isNumber = (v) => typeof v === 'number' && Number.isFinite(v);
+/** Why `v` doesn't fit a row (or an object of rows) of SONG_FORMAT, or null. */
+function misfit(v, shape, at) {
+  if (Array.isArray(shape)) {
+    if (typeof v === 'string' && v !== '#' && shape.includes(v)) return null;
+    if (shape.includes('#') && isNumber(v)) return null;
+    return `${at}: one of ${shape.filter((x) => x !== '#').join(', ')}`;
+  }
+  if (shape === 'b') return typeof v === 'boolean' ? null : `${at}: true or false`;
+  if (shape === 'n') return isNumber(v) ? null : `${at}: a number`;
+  if (!isPlainObject(v)) return `${at}: an object`;
+  for (const [k, x] of Object.entries(v)) {
+    const why = Object.hasOwn(shape, k) ? misfit(x, shape[k], `${at}.${k}`) : `${at}: unknown field ${k}`;
+    if (why) return why;
+  }
+  return null;
+}
+
+/**
+ * The checks of a song before it is sent (spec/api.md §9.10): null when Rig will take its shape, else why. Rig checks it
+ * again, and it alone knows the library and the instruments.
+ * @param {*} song
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkSong(song) {
+  const L = SONG_LIMITS;
+  const bad = (message, code = 'invalid') => ({ code, message });
+  if (!isPlainObject(song)) return bad('song: an object');
+  for (const k of Object.keys(song)) {
+    if (!['key', 'tempo', 'volume', 'notes', 'places', 'fx'].includes(k)) return bad(`song: unknown field ${k}`);
+  }
+  if (song.key !== undefined && !(typeof song.key === 'string' && SETLIST_KEY_RE.test(song.key))) {
+    return bad('song.key: a key name like G, Bb or F#m');
+  }
+  if (song.tempo !== undefined && song.tempo !== null && !isNumber(song.tempo)) return bad('song.tempo: a number');
+  if (song.volume !== undefined && !isNumber(song.volume)) return bad('song.volume: a number');
+  if (song.notes !== undefined) {
+    if (typeof song.notes !== 'string') return bad('song.notes: text');
+    if (song.notes.length > L.notesMax) return bad(`song.notes: at most ${L.notesMax} characters`, 'too-large');
+  }
+  if (!Array.isArray(song.places) || !song.places.length) return bad(`song.places: 1 to ${L.places} places`);
+  if (song.places.length > L.places) return bad(`song.places: at most ${L.places}`, 'too-large');
+  for (let i = 0; i < song.places.length; i++) {
+    const at = `places[${i}]`;
+    if (!isPlainObject(song.places[i])) return bad(`${at}: an object`);
+    const { instrument, empty, muted, range, fixedVelocity, params, ...rows } = song.places[i];
+    if (!Array.isArray(instrument) || !instrument.length) return bad(`${at}.instrument: a list of wishes`);
+    if (instrument.length > L.wishes) return bad(`${at}.instrument: at most ${L.wishes} wishes`, 'too-large');
+    for (const [j, w] of instrument.entries()) {
+      const wat = `${at}.instrument[${j}]`;
+      if (!isPlainObject(w) || !Object.keys(w).length || Object.keys(w).some((k) => !['id', 'name', 'kind'].includes(k))) {
+        return bad(`${wat}: {id?, name?, kind?}, at least one of them`);
+      }
+      for (const k of ['id', 'name']) {
+        if (w[k] !== undefined && !isWishText(w[k])) return bad(`${wat}.${k}: 1 to ${L.textMax} characters`);
+      }
+      if (w.kind !== undefined && !SONG_FORMAT.kinds.includes(w.kind)) return bad(`${wat}.kind: no such kind`);
+    }
+    for (const [k, v] of [['empty', empty], ['muted', muted]]) {
+      if (v !== undefined && typeof v !== 'boolean') return bad(`${at}.${k}: true or false`);
+    }
+    if (range !== undefined && !(Array.isArray(range) && range.length === 2 && range.every(isNumber))) {
+      return bad(`${at}.range: [low, high]`);
+    }
+    if (fixedVelocity !== undefined && !isNumber(fixedVelocity)) return bad(`${at}.fixedVelocity: a number`);
+    if (params !== undefined) {
+      if (!isPlainObject(params)) return bad(`${at}.params: an object`);
+      const all = Object.entries(params);
+      if (all.length > L.params) return bad(`${at}.params: at most ${L.params}`, 'too-large');
+      if (all.some(([k, v]) => !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) || !(typeof v === 'boolean' || isNumber(v)))) {
+        return bad(`${at}.params: a control's key with a number, true or false`);
+      }
+    }
+    const why = misfit(rows, SONG_FORMAT.place, at);
+    if (why) return bad(why);
+  }
+  const why = song.fx === undefined ? null : misfit(song.fx, SONG_FORMAT.fx, 'fx');
+  return why ? bad(why) : null;
+}
+const isWishText = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= SONG_LIMITS.textMax;
+
 /** API 1.2 `window` (spec/api.md §9.8): Rig's bucket for window.send, and the SDK's own at 90 %. */
 export const WINDOW_LIMITS = Object.freeze({ sendPerSecond: 60, sendBurst: 120, sdkSendPerSecond: 54,
   sdkSendBurst: 108 });
@@ -222,9 +420,10 @@ const SOUND_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
  * The checks of a `sounds.*` call (spec/api.md §9.9): null when `args` may be sent, else why.
  * @param {'play'|'set'|'stop'|'remove'} what
  * @param {object} args
+ * @param {string} [api] the plugin's own API version: `pos` needs 1.4
  * @returns {{code: string, message: string}|null}
  */
-export function checkSoundArgs(what, args) {
+export function checkSoundArgs(what, args, api = API_VERSION) {
   const bad = (message) => ({ code: 'invalid', message });
   if (what !== 'stop' || args.id !== undefined) {
     if (typeof args.id !== 'string' || !SOUND_ID.test(args.id)) return bad('id: a sound\'s id');
@@ -234,13 +433,22 @@ export function checkSoundArgs(what, args) {
     if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= hi)) return bad(`${k}: a number from 0 to ${hi}`);
   }
   if (args.loop !== undefined && typeof args.loop !== 'boolean') return bad('loop: true or false');
-  if (what === 'set' && args.gain === undefined && args.room === undefined) return bad('gain or room is missing');
+  if (args.pos !== undefined) {
+    if (minorOf(api) < 4) return bad('pos needs plugin API 1.4 (api: \'1.4\')');
+    const why = args.pos === 'around' ? null : checkPosition(args.pos);
+    if (why) return bad(`pos: ${why} or "around"`);
+    if (badSecs(args.secs)) return bad(`secs is ${SURROUND_LIMITS.secMin} to ${SURROUND_LIMITS.secMax}`);
+  }
+  if (what === 'set' && args.gain === undefined && args.room === undefined && args.pos === undefined) {
+    return bad('gain or room is missing');
+  }
   return null;
 }
 
 /** Error codes a result can carry. */
 export const ERROR_CODES = Object.freeze(['invalid', 'locked', 'mac-only', 'rate-limited', 'too-large', 'failed',
-  'no-permission', 'unknown-method', 'scope', 'busy', 'cancelled', 'timeout', 'api-version', 'stopped', 'refused']);
+  'no-permission', 'unknown-method', 'scope', 'busy', 'cancelled', 'timeout', 'api-version', 'stopped', 'refused',
+  'edited']);
 
 /** Limits the SDK applies before sending (spec/api.md §12). */
 export const LIMITS = Object.freeze({
@@ -425,6 +633,7 @@ const PANEL_FIELDS = Object.freeze({
     disabled: 'bool?' },
   row: { id: 'id?', items: 'row' },
   status: { id: 'id?', text: 'text' },
+  surround: { id: 'id?' }, // API 1.4: Rig's own switch (§9.11)
 });
 /** The item types, in the spec's order. */
 export const PANEL_TYPES = Object.freeze(Object.keys(PANEL_FIELDS));
@@ -638,7 +847,7 @@ export function webkitChannel(g = globalThis) {
  * @param {string} opts.id the manifest id
  * @param {string} opts.version the manifest version
  * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; "1.1" for `play`, `panel`,
- *   `setlist`; "1.2" for `window` and `sounds`)
+ *   `setlist`; "1.2" for `window` and `sounds`; "1.4" for `songs`)
  * @param {{send: Function, onMessage: Function}} [opts.channel] default: webkitChannel()
  * @param {(from: number, to: number, values: object) => object|Promise<object>} [opts.migrate] settings migration
  * @param {number} [opts.callTimeoutMs] default timeout for calls (30 s; none for convert and out.commit)
@@ -692,6 +901,11 @@ export class RigPlugin {
     this._panelPace['sounds.set'] = turn(S.sdkSetBurst, S.sdkSetPerSecond);
     this._panelPace['sounds.list'] = this._panelPace['sounds.remove'] = turn(S.sdkListBurst, S.sdkListPerSecond);
     this._panelPace['sounds.import'] = this._panelPace['sounds.list'];
+    // API 1.4 songs: one for .make and .remove, one for the calls that only read
+    const G = SONG_LIMITS;
+    this._panelPace['songs.make'] = this._panelPace['songs.remove'] = turn(G.sdkWriteBurst, G.sdkWritePerSecond);
+    this._panelPace['songs.list'] = this._panelPace['songs.read'] = turn(G.sdkReadBurst, G.sdkReadPerSecond);
+    this._panelPace['instruments.find'] = this._panelPace['songs.list'];
     this._bucket = new TokenBucket(LIMITS.sdkMessageBurst, LIMITS.sdkMessagesPerSecond);
     this._logBucket = new TokenBucket(LIMITS.logBurst, LIMITS.logPerSecond);
     this._notifyBucket = new TokenBucket(LIMITS.notifyBurst, LIMITS.notifyPerSecond);
@@ -752,6 +966,7 @@ export class RigPlugin {
    *   play(id, o?)       → {duration, loop}   o: gain 0..1, fade s, offset s, loop, room 0..1. Playing already: a loop takes
    *                        the new gain, a one-shot starts again. `busy` with 6 playing, or while the player plays
    *   set(id, o)         → {playing}   o: gain and/or room, fade
+   *                        API 1.4, both: pos, where it sits ({az, …} or 'around' for a loop), secs for a move (§9.11)
    *   stop(id?, o?)      → null        o: fade; without an id, all of them
    *   import()           → null        Rig's file picker, just after the user's input on the panel or window (`refused`)
    *   remove(id)         → null        one of the user's own
@@ -762,14 +977,14 @@ export class RigPlugin {
   get sounds() {
     const go = (what, args) => {
       const a = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
-      const bad = checkSoundArgs(what, a);
+      const bad = checkSoundArgs(what, a, this.api);
       return bad ? Promise.reject(new RigError(bad.code, `sounds.${what}: ${bad.message}`)) : this.call(`sounds.${what}`, a);
     };
     const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, isPlainObject(o) ? o[k] : undefined]));
     return {
       list: () => this.call('sounds.list', {}),
-      play: (id, o) => go('play', { id, ...pick(o, ['gain', 'fade', 'offset', 'loop', 'room']) }),
-      set: (id, o) => go('set', { id, ...pick(o, ['gain', 'room', 'fade']) }),
+      play: (id, o) => go('play', { id, ...pick(o, ['gain', 'fade', 'offset', 'loop', 'room', 'pos', 'secs']) }),
+      set: (id, o) => go('set', { id, ...pick(o, ['gain', 'room', 'fade', 'pos', 'secs']) }),
       stop: (id, o) => (isPlainObject(id) ? go('stop', pick(id, ['fade'])) : go('stop', { id, ...pick(o, ['fade']) })),
       import: () => this.call('sounds.import', {}),
       remove: (id) => go('remove', { id }),
@@ -786,6 +1001,8 @@ export class RigPlugin {
    *   notes(events)  → {now, queued} [{at, note, vel, dur, place?, fade?}], 1–64 a call (checked here first: invalid /
    *                    too-large). fade (API 1.3, `api: '1.3'`): the note's own fade-in, seconds
    *   level(args)    → {level}       API 1.3: {place?, level 0–1.5, secs, cut?} moves the level of your own notes
+   *   spots(list, secs?) → {spots}   API 1.4: [{id, az, el?, dist?, width?}]: named places round the listener for a
+   *                    note's `spot`; one that is there already moves, over secs (§9.11)
    *   stop()         → null          releases every note the session started
    *   now()          → the session's time now (from the last answer and this page's clock), or null before start
    *   on(fn)         → unsubscribe; fn(name, data) for play.stopped / play.released / play.player
@@ -808,6 +1025,11 @@ export class RigPlugin {
         if (bad) return Promise.reject(new RigError(bad.code, `play.level: ${bad.message}`));
         return this.call('play.level', args);
       },
+      spots: (spots, secs) => {
+        const bad = checkPlaySpots(spots, secs, this.api);
+        if (bad) return Promise.reject(new RigError(bad.code, `play.spots: ${bad.message}`));
+        return this.call('play.spots', { spots, ...(secs === undefined ? {} : { secs }) });
+      },
       stop: () => this.call('play.stop').then((v) => {
         this._play = null;
         return v;
@@ -820,6 +1042,22 @@ export class RigPlugin {
         }));
         return () => offs.forEach((off) => off());
       },
+    };
+  }
+
+  /**
+   * API 1.4 `surround` (spec/api.md §9.11; for a plugin with `play` or `sounds`, and `api: '1.4'`): the user's choice of
+   * how placed music comes out: 'off', 'headphones', 'speakers'. Rig's own setting, for the audio output in use.
+   *   set(mode)      → {mode}        only within 2 s of the user's input on your panel or window (`refused`); a panel item
+   *                    { type: 'surround' } is Rig's own switch and needs no code
+   *   onChanged(fn)  → unsubscribe; fn(mode) when the mode that plays changes. The first one is play.start's
+   *                    caps.surround.mode (or sounds.list's surround.mode); no such field: this Rig can't
+   */
+  get surround() {
+    return {
+      set: (mode) => (SURROUND_MODES.includes(mode) ? this.call('surround.set', { mode })
+        : Promise.reject(new RigError('invalid', 'surround.set: off, headphones or speakers'))),
+      onChanged: (fn) => this.on('surround.changed', (m) => fn(isPlainObject(m) ? m.mode : undefined)),
     };
   }
 
@@ -837,6 +1075,51 @@ export class RigPlugin {
         return this.call('setlist.set', args);
       },
       undo: () => this.call('setlist.undo', {}),
+    };
+  }
+
+  /**
+   * API 1.4 `songs` (spec/api.md §9.10; needs the `songs` permission and `api: '1.4'`): songs of the plugin's own in the
+   * user's library. Rig finds the instruments and never touches another song.
+   *   make(name, song, o?) → {id, created, missing: [{place, wanted, used?}]}   checked here first (invalid / too-large).
+   *                          id null: none of its instruments are here. `busy`: the user has a song of that name.
+   *                          `edited`: the user has changed yours; o.force: true replaces it all the same, only just
+   *                          after the user's own input on your panel or window (`refused`)
+   *   list()               → {songs: [{id, name, edited}], max}   your own
+   *   read(id)             → {id, name, edited, song}   as it is now, to send to make() again or to save
+   *   remove(id)           → null   `edited`, or `busy` while it is on Perform or in a setlist that isn't yours
+   */
+  get songs() {
+    const byId = (what, id) => (typeof id === 'string' && id ? this.call(`songs.${what}`, { id })
+      : Promise.reject(new RigError('invalid', `songs.${what}: a song's id`)));
+    return {
+      make: (name, song, o) => {
+        const bad = typeof name !== 'string' || !name.trim()
+          ? { code: 'invalid', message: `name: 1 to ${SONG_LIMITS.nameMax} characters` } : checkSong(song);
+        if (bad) return Promise.reject(new RigError(bad.code, `songs.make: ${bad.message}`));
+        return this.call('songs.make', { name, song, ...(isPlainObject(o) && o.force === true ? { force: true } : {}) });
+      },
+      list: () => this.call('songs.list', {}),
+      read: (id) => byId('read', id),
+      remove: (id) => byId('remove', id),
+    };
+  }
+
+  /**
+   * API 1.4 (the `songs` permission): what the user has to play.
+   *   find({name?, kind?, limit?}) → {instruments: [{id, name, kind, pack}], more}   at most 50; an exact name first
+   */
+  get instruments() {
+    return {
+      find: (o) => {
+        const a = Object.fromEntries(['name', 'kind', 'limit'].map((k) => [k, isPlainObject(o) ? o[k] : undefined])
+          .filter(([, v]) => v !== undefined));
+        const why = a.name !== undefined && !isWishText(a.name) ? `name: 1 to ${SONG_LIMITS.textMax} characters`
+          : a.kind !== undefined && !SONG_FORMAT.kinds.includes(a.kind) ? 'kind: no such kind'
+            : a.limit !== undefined && !(Number.isInteger(a.limit) && a.limit >= 1 && a.limit <= SONG_LIMITS.findMax)
+              ? `limit: 1 to ${SONG_LIMITS.findMax}` : null;
+        return why ? Promise.reject(new RigError('invalid', `instruments.find: ${why}`)) : this.call('instruments.find', a);
+      },
     };
   }
 

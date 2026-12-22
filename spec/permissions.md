@@ -221,6 +221,9 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   switch releases its notes. The user may turn on **"Keep playing quietly while I play"** for one plugin in Settings ›
   Plugins: then the player's notes don't stop it, and notes that start while the player plays are played quietly
   (velocity 40 at most). PANIC and Pause all plugins always stop it.
+- From API 1.4 (Rig 2.5) it may also say where its notes sit round the listener (api.md §9.11), as `sounds` may for its
+  recordings. Nothing is asked again for that: it moves only what the plugin plays, and only while the user has Surround on.
+  The user's Surround setting changes only by their own hand (`surround.set` just after their input, else `refused`).
 
 ### `setlist`
 
@@ -264,6 +267,21 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   and shows and removes the copies on the plugin's page in Settings.
 - They stop when the player plays (or go on at half level, if the user turned on "Keep playing quietly while I play"), and
   always on PANIC, at the end of a Fade out, and with the plugin's run. At most 6 at once, under a ceiling of −6 dBFS.
+
+### `songs`
+
+```json
+"songs": true
+```
+
+- API 1.4, Rig 2.5, integrations only (the manifest must say `"api": "1.4"` and `"minRig": "2.5.0"`). Makes songs of its own
+  in the user's library from a description, reads them back and removes them (api.md §9.10). At most 64.
+- It never sees, changes or removes a song it didn't make, a setlist, a snapshot or a setting, and never selects a song. A
+  song of its own that the user has changed stays as it is, unless the user has just asked for the plugin's version again.
+- What it sends can't name a file, a folder or an address; Rig builds the song itself from the fields it knows.
+- It also sees which instruments the user has, their own samples included: names, kinds and the library or folder each
+  came from. Never a path, never the audio. That is the sheet's second line.
+- The songs say which plugin made them, are listed on its page in Settings with **Remove**, and stay when the plugin goes.
 
 ## Both code kinds
 
@@ -325,6 +343,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
 | `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |
+| `songs` (Rig 2.5) | Add its own songs to your library (never changes yours); and, on a line of its own, See which instruments you have |
 | none | Nothing: it asks for no permissions. |
 | unsigned, Rig 2.0 – 2.1.0 (developer switch only) | Not signed: nobody has reviewed this plugin. |
 | added from a folder (Rig 2.1.1) | Added from a folder: not checked by Worship Rig. Only add plugins you trust. |
