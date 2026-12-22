@@ -170,6 +170,25 @@ export function checkManifest(m) {
     if (w.minWidth > w.width || w.minHeight > w.height) warnings.push('/window: its least size is above its size');
   }
 
+  if ((m.permissions && m.permissions.sounds !== undefined) || m.sounds !== undefined) {
+    // API 1.2 (Rig 2.3, spec/api.md §9.9): recordings. The list is optional (a plugin may play only the user's own).
+    const asks = m.permissions && m.permissions.sounds !== undefined;
+    if (asks && major === 1 && minor < 2) errors.push('/permissions/sounds: needs "api": "1.2"');
+    if (m.sounds !== undefined && !(m.permissions && m.permissions.sounds === true)) {
+      errors.push('/sounds: needs "permissions": { "sounds": true }');
+    }
+    const [a, b] = m.minRig.split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 3)) errors.push('/minRig: sounds needs Worship Rig 2.3.0 or later');
+    const seen = new Set();
+    (Array.isArray(m.sounds) ? m.sounds : []).forEach((s, i) => {
+      if (seen.has(s.id)) errors.push(`/sounds/${i}/id: "${s.id}" is used twice`);
+      seen.add(s.id);
+      if (!s.credit) {
+        warnings.push(`/sounds/${i}: "${s.id}" has no credit; say who recorded it and under which licence`);
+      }
+    });
+  }
+
   const settings = Array.isArray(m.settings) ? m.settings : [];
   const byKey = new Map();
   settings.forEach((s, i) => {
@@ -297,6 +316,53 @@ function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+/** Rig's limits on a package (RigPluginFiles): a file and all of them; with `sounds`, a declared sound and all. */
+export const PACKAGE_LIMITS = Object.freeze({ file: 32 << 20, total: 64 << 20, sound: 64 << 20, soundTotal: 256 << 20 });
+
+/** What a recording's first bytes say it is, or null. Rig decodes the whole file when it installs the plugin. */
+export function sniffSound(b) {
+  const at = (i, s) => b.length >= i + s.length && b.toString('latin1', i, i + s.length) === s;
+  if ((at(0, 'RIFF') || at(0, 'RF64')) && at(8, 'WAVE')) return 'wav';
+  if (at(0, 'FORM') && (at(8, 'AIFF') || at(8, 'AIFC'))) return 'aiff';
+  if (at(0, 'caff')) return 'caf';
+  if (at(0, 'fLaC')) return 'flac';
+  if (at(4, 'ftyp')) return 'm4a';
+  if (at(0, 'ID3')) return 'mp3';
+  if (b.length > 1 && b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return 'aac';
+  if (b.length > 1 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'mp3';
+  return null;
+}
+
+/** Why each declared sound can't be used, and the package's sizes, as Rig would say at install (spec §3, §9.9). */
+function packageProblems(manifest, sizes, read) {
+  const errors = [];
+  if (manifest.kind === 'content') return errors; // no code, and its own installer
+  const L = PACKAGE_LIMITS;
+  const asks = !!(manifest.permissions && manifest.permissions.sounds === true);
+  const declared = new Set(asks && Array.isArray(manifest.sounds) ? manifest.sounds.map((s) => s.file) : []);
+  let total = 0;
+  for (const [f, n] of sizes) {
+    total += n;
+    const most = declared.has(f) ? L.sound : L.file;
+    if (n > most) errors.push(`${f}: ${(n / 1048576).toFixed(1)} MiB; Rig takes at most ${most >> 20} MiB a file here`);
+  }
+  const most = declared.size ? L.soundTotal : L.total;
+  if (total > most) errors.push(`${(total / 1048576).toFixed(1)} MiB in all; Rig takes at most ${most >> 20} MiB`);
+  if (declared.size) {
+    const kind = { aif: 'aiff', aiff: 'aiff' };
+    manifest.sounds.forEach((s, i) => {
+      if (!sizes.has(s.file)) return errors.push(`/sounds/${i}/file: ${s.file} is not a file here`);
+      const ext = s.file.split('.').pop().toLowerCase();
+      const is = sniffSound(read(s.file));
+      if (is !== (kind[ext] || ext) && !(ext === 'aac' && is === 'm4a')) {
+        errors.push(`/sounds/${i}/file: ${s.file} is ${is ? `a ${is} file` : 'not a recording Rig can play'}`);
+      }
+      return undefined;
+    });
+  }
+  return errors;
+}
+
 /** API 1.2: what a window page has inline, which Rig's policy (§2: no 'unsafe-inline') doesn't run. */
 function inlineInWindow(html, name) {
   const page = html.replace(/<!--[\s\S]*?-->/g, '');
@@ -354,6 +420,8 @@ export function validate(target, opts = {}) {
     } else if (manifest.window) {
       warnings.push(...inlineInWindow(readFileSync(join(abs, manifest.window.entry), 'utf8'), manifest.window.entry));
     }
+    errors.push(...packageProblems(manifest, new Map(files.map((f) => [f, statSync(join(abs, f)).size])),
+      (f) => readFileSync(join(abs, f))));
     if (manifest.content) {
       for (const [k, list] of Object.entries(manifest.content)) {
         list.forEach((folder, i) => {
@@ -653,6 +721,9 @@ export function verifyZip(buf, { keys = PINNED_KEYS } = {}) {
     }
     if (c.schemaOk && r.manifest.window && !data.has(r.manifest.window.entry)) {
       errors.push(`/window/entry: ${r.manifest.window.entry} is not in the zip`);
+    }
+    if (c.schemaOk) {
+      errors.push(...packageProblems(r.manifest, new Map([...data].map(([f, b]) => [f, b.length])), (f) => data.get(f)));
     }
   }
   return { ok: errors.length === 0, errors, warnings, manifest: r.manifest, files, keyId: r.keyId };
@@ -955,6 +1026,7 @@ export function summarizePermissions(m) {
   if (ex.length) out.push(`Adds ${ex.length} control${ex.length === 1 ? '' : 's'} to MIDI Learn and pedals`);
   if (p.panel === true) out.push('Adds a tab to Perform\'s sidebar');
   if (p.window === true) out.push('Opens its own window');
+  if (p.sounds === true) out.push('Plays its own sounds, and sounds you add to it');
   if (p.notify === true) out.push('Shows short messages in Rig');
   if (p.play === true) out.push('Plays notes on your instruments (stops when you play or press Panic)');
   if (p.setlist === true) out.push('Builds setlists from your library and sets those songs\' keys');
@@ -1166,6 +1238,12 @@ function releaseLines(entry) {
 }
 
 /**
+ * The largest zip a catalogue may list. Rig 2.3 takes 264 MiB (a plugin with `sounds`), but Rig 2.2 and earlier refuse the
+ * whole catalogue for one entry over this, every other plugin and every withdrawal in it included.
+ */
+export const CATALOGUE_ZIP_MAX = 72 << 20;
+
+/**
  * Add a release of a plugin to the catalogue, from its signed zip and the zip's URL (spec section 19). It takes the
  * place of every older release that needs the same Rig or a later one. An older release for earlier Rigs stays: the
  * oldest is the entry itself, the others are in its `newer`.
@@ -1180,6 +1258,10 @@ export function catalogueAdd(indexPath, opts) {
     buf = readFileSync(zip);
   } catch (e) {
     return { ok: false, errors: [`${zip}: ${e.code || e.message}`], notes: [] };
+  }
+  if (buf.length > CATALOGUE_ZIP_MAX) {
+    return { ok: false, errors: [`${basename(zip)}: ${(buf.length / 1048576).toFixed(1)} MiB. Rig 2.2 and earlier refuse a `
+      + `whole catalogue that lists a zip over ${CATALOGUE_ZIP_MAX >> 20} MiB`], notes: [] };
   }
   const v = verifyZip(buf, { keys });
   if (!v.ok) return { ok: false, errors: [`${basename(zip)}:`, ...v.errors], notes: [] };

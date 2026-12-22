@@ -247,6 +247,22 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
   panel. The title bar says "*Name* (plugin)", so it can't pass for Rig's own window, and it never floats above it. Esc in
   it is PANIC.
 
+### `sounds`
+
+```json
+"sounds": true
+```
+
+- API 1.2, Rig 2.3, integrations only (the manifest must say `"api": "1.2"`, and should say `"minRig": "2.3.0"`). The
+  package's own recordings go in a `sounds` list beside `permissions`; without one, the plugin plays only what the user adds.
+- Rig plays them, never the page: the plugin names a sound and its level, and gets ids, labels, lengths and sizes. It never
+  gets the audio data, a path, or anything about files the user didn't pick for it.
+- **The user's files come only through Rig's own file picker**, opened by the user in Settings › Plugins, or by
+  `sounds.import` within 2 s of their input on the plugin's panel or window. Rig copies what they pick (up to 1 GiB a plugin)
+  and shows and removes the copies on the plugin's page in Settings.
+- They stop when the player plays (or go on at half level, if the user turned on "Keep playing quietly while I play"), and
+  always on PANIC, at the end of a Fade out, and with the plugin's run. At most 6 at once, under a ceiling of −6 dBFS.
+
 ## Both code kinds
 
 ### `notify`
@@ -303,6 +319,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `exports` | Add “*label*” to MIDI Learn and pedals |
 | `panel` (Rig 2.2) | Add a tab to Perform's sidebar |
 | `window` (Rig 2.3) | Open its own window |
+| `sounds` (Rig 2.3) | Play its own sounds, and sounds you add to it |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
 | `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |

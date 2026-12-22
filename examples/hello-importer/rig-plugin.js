@@ -31,12 +31,17 @@
 //   rig.window.onOpened(() => rig.window.send({ scene: 'dawn' }));   rig.window.onMessage((data) => …);
 //   rig.panel.onInput('show', () => rig.window.open());   // only just after the user's own input
 // The window's page uses rig-window.js (or window.rigWindow itself).
+//
+// API 1.2 (Rig 2.3) adds `sounds` (spec/api.md §9.9), recordings the plugin brings or the user adds: with "api": "1.2"
+// and the `sounds` permission in the manifest, and `api: '1.2'` here,
+//   await rig.sounds.play('rain', { gain: 0.5, fade: 4 });   await rig.sounds.stop('rain', { fade: 8 });
+//   rig.panel.onInput('add', () => rig.sounds.import());   rig.sounds.onChanged(async () => draw(await rig.sounds.list()));
 
 /** The API version this SDK speaks (the newest minor it knows). */
 export const API_VERSION = '1.2';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
- * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`) passes it as `api`.
+ * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`) passes it as `api`.
  */
 export const DEFAULT_API = '1.0';
 
@@ -85,6 +90,12 @@ export const METHODS = Object.freeze({
   'window.open': 'plugin',
   'window.close': 'plugin',
   'window.send': 'plugin',
+  'sounds.list': 'plugin',
+  'sounds.play': 'plugin',
+  'sounds.set': 'plugin',
+  'sounds.stop': 'plugin',
+  'sounds.import': 'plugin',
+  'sounds.remove': 'plugin',
 });
 
 /** Event names. state.<topic> events come from rig.subscribe. */
@@ -92,7 +103,7 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
   'panel.input', 'panel.shown',
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
   'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player',
-  'window.opened', 'window.closed', 'window.message']);
+  'window.opened', 'window.closed', 'window.message', 'sounds.changed', 'sounds.ended', 'sounds.stopped']);
 
 /** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
  * per-call ones before sending, so a mistake fails fast without a round trip. */
@@ -171,6 +182,33 @@ export function checkSetlist(args) {
 /** API 1.2 `window` (spec/api.md §9.8): Rig's bucket for window.send, and the SDK's own at 90 %. */
 export const WINDOW_LIMITS = Object.freeze({ sendPerSecond: 60, sendBurst: 120, sdkSendPerSecond: 54,
   sdkSendBurst: 108 });
+
+/** API 1.2 `sounds` (spec/api.md §9.9): Rig's limits, and the SDK's own buckets at 90 %. */
+export const SOUND_LIMITS = Object.freeze({ playing: 6, fadeMax: 30, offsetMax: 900, secMax: 900,
+  playPerSecond: 4, playBurst: 12, setPerSecond: 20, setBurst: 40, listPerSecond: 2, listBurst: 6,
+  sdkPlayPerSecond: 3.6, sdkPlayBurst: 11, sdkSetPerSecond: 18, sdkSetBurst: 36, sdkListPerSecond: 1.8,
+  sdkListBurst: 5 });
+const SOUND_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/**
+ * The checks of a `sounds.*` call (spec/api.md §9.9): null when `args` may be sent, else why.
+ * @param {'play'|'set'|'stop'|'remove'} what
+ * @param {object} args
+ * @returns {{code: string, message: string}|null}
+ */
+export function checkSoundArgs(what, args) {
+  const bad = (message) => ({ code: 'invalid', message });
+  if (what !== 'stop' || args.id !== undefined) {
+    if (typeof args.id !== 'string' || !SOUND_ID.test(args.id)) return bad('id: a sound\'s id');
+  }
+  for (const [k, hi] of [['gain', 1], ['room', 1], ['fade', SOUND_LIMITS.fadeMax], ['offset', SOUND_LIMITS.offsetMax]]) {
+    const v = args[k];
+    if (v !== undefined && !(typeof v === 'number' && v >= 0 && v <= hi)) return bad(`${k}: a number from 0 to ${hi}`);
+  }
+  if (args.loop !== undefined && typeof args.loop !== 'boolean') return bad('loop: true or false');
+  if (what === 'set' && args.gain === undefined && args.room === undefined) return bad('gain or room is missing');
+  return null;
+}
 
 /** Error codes a result can carry. */
 export const ERROR_CODES = Object.freeze(['invalid', 'locked', 'mac-only', 'rate-limited', 'too-large', 'failed',
@@ -572,7 +610,7 @@ export function webkitChannel(g = globalThis) {
  * @param {string} opts.id the manifest id
  * @param {string} opts.version the manifest version
  * @param {string} [opts.api] the manifest api (default DEFAULT_API, "1.0"; "1.1" for `play`, `panel`,
- *   `setlist`; "1.2" for `window`)
+ *   `setlist`; "1.2" for `window` and `sounds`)
  * @param {{send: Function, onMessage: Function}} [opts.channel] default: webkitChannel()
  * @param {(from: number, to: number, values: object) => object|Promise<object>} [opts.migrate] settings migration
  * @param {number} [opts.callTimeoutMs] default timeout for calls (30 s; none for convert and out.commit)
@@ -619,6 +657,13 @@ export class RigPlugin {
         bucket: new TokenBucket(PANEL_LIMITS.sdkSettingsSetBurst, PANEL_LIMITS.sdkSettingsSetPerSecond),
         chain: Promise.resolve(), waiting: 0 },
     };
+    // API 1.2 sounds: the same, one bucket for .play and .stop, one for .set, one for the rest
+    const turn = (burst, rate) => ({ bucket: new TokenBucket(burst, rate), chain: Promise.resolve(), waiting: 0 });
+    const S = SOUND_LIMITS;
+    this._panelPace['sounds.play'] = this._panelPace['sounds.stop'] = turn(S.sdkPlayBurst, S.sdkPlayPerSecond);
+    this._panelPace['sounds.set'] = turn(S.sdkSetBurst, S.sdkSetPerSecond);
+    this._panelPace['sounds.list'] = this._panelPace['sounds.remove'] = turn(S.sdkListBurst, S.sdkListPerSecond);
+    this._panelPace['sounds.import'] = this._panelPace['sounds.list'];
     this._bucket = new TokenBucket(LIMITS.sdkMessageBurst, LIMITS.sdkMessagesPerSecond);
     this._logBucket = new TokenBucket(LIMITS.logBurst, LIMITS.logPerSecond);
     this._notifyBucket = new TokenBucket(LIMITS.notifyBurst, LIMITS.notifyPerSecond);
@@ -669,6 +714,40 @@ export class RigPlugin {
       get isOpen() {
         return me._windowOpen;
       },
+    };
+  }
+
+  /**
+   * API 1.2 `sounds` (spec/api.md §9.9; needs the `sounds` permission and `api: '1.2'`): recordings the plugin brought
+   * (the manifest's `sounds`) and ones the user added. Rig plays them beside the song.
+   *   list()             → {sounds: [{id, label, user, loop, duration, bytes, playing, missing?}], used, quota, maxPlaying}
+   *   play(id, o?)       → {duration, loop}   o: gain 0..1, fade s, offset s, loop, room 0..1. Playing already: a loop takes
+   *                        the new gain, a one-shot starts again. `busy` with 6 playing, or while the player plays
+   *   set(id, o)         → {playing}   o: gain and/or room, fade
+   *   stop(id?, o?)      → null        o: fade; without an id, all of them
+   *   import()           → null        Rig's file picker, just after the user's input on the panel or window (`refused`)
+   *   remove(id)         → null        one of the user's own
+   *   onChanged(fn)      → unsubscribe; the list changed: ask for it again
+   *   onEnded(fn)        → unsubscribe; fn(id, reason): end, error, removed
+   *   onStopped(fn)      → unsubscribe; fn(reason): Rig stopped them all: player, panic, fade, audio, page
+   */
+  get sounds() {
+    const go = (what, args) => {
+      const a = Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined));
+      const bad = checkSoundArgs(what, a);
+      return bad ? Promise.reject(new RigError(bad.code, `sounds.${what}: ${bad.message}`)) : this.call(`sounds.${what}`, a);
+    };
+    const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, isPlainObject(o) ? o[k] : undefined]));
+    return {
+      list: () => this.call('sounds.list', {}),
+      play: (id, o) => go('play', { id, ...pick(o, ['gain', 'fade', 'offset', 'loop', 'room']) }),
+      set: (id, o) => go('set', { id, ...pick(o, ['gain', 'room', 'fade']) }),
+      stop: (id, o) => (isPlainObject(id) ? go('stop', pick(id, ['fade'])) : go('stop', { id, ...pick(o, ['fade']) })),
+      import: () => this.call('sounds.import', {}),
+      remove: (id) => go('remove', { id }),
+      onChanged: (fn) => this.on('sounds.changed', () => fn()),
+      onEnded: (fn) => this.on('sounds.ended', (m) => (isPlainObject(m) ? fn(m.id, m.reason) : undefined)),
+      onStopped: (fn) => this.on('sounds.stopped', (m) => fn(isPlainObject(m) ? m.reason : undefined)),
     };
   }
 

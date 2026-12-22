@@ -2,3 +2,5 @@
 !test/vectors/*.zip
 node_modules/
 .DS_Store
+# made by examples/hello-sounds/make-sounds.mjs; no audio in this repository
+examples/hello-sounds/sounds/

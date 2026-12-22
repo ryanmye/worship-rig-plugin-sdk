@@ -17,7 +17,7 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
 - **Rig 2.2** (API 1.1) adds the `panel` permission: an importer or integration gets its own tab in Perform's sidebar,
   which Rig draws from the plugin's list of controls (`spec/api.md` §9.6). A plugin written for API 1.0 runs unchanged.
 - **Rig 2.3** (API 1.2) adds the `window` permission: an integration may have a window of its own, with a page it draws
-  itself (`spec/api.md` §9.8). Plugins written for API 1.0 or 1.1 run unchanged.
+  itself (`spec/api.md` §9.8); and the `sounds` permission: it may play recordings, its own and ones the user adds (§9.9). Plugins written for API 1.0 or 1.1 run unchanged.
 
 ```text
 spec/api.md                  the API, for plugin authors: start here
@@ -31,6 +31,7 @@ examples/hello-importer/     a minimal importer plugin
 examples/hello-play/         a minimal `play` plugin (API 1.1): a pedal plays a broken chord in the song's key
 examples/hello-panel/        a minimal `panel` plugin (API 1.1): a sidebar tab with a mood, a switch and a level
 examples/hello-window/       a minimal `window` plugin (API 1.2): a light show in a window of its own
+examples/hello-sounds/       a minimal `sounds` plugin (API 1.2): a loop, a one-shot, and the user's own (run make-sounds.mjs first)
 examples/manifests/          two sample manifests: an importer and a set-list follower
 test/vectors/                signing and catalogue test vectors, for other implementations
 ```

@@ -1,7 +1,7 @@
 # Worship Rig plugin API 1.2
 
-Status: **1.2**, for Worship Rig 2.3. **1.2 adds one permission to 1.1:** `window` (an integration may have a window of
-its own: §9.8). **1.1** (Rig 2.2) **added three to 1.0:** `play` (an integration may play notes on
+Status: **1.2**, for Worship Rig 2.3. **1.2 adds two permissions to 1.1:** `window` (an integration may have a window of
+its own: §9.8) and `sounds` (an integration may play recordings, its own and ones the user adds: §9.9). **1.1** (Rig 2.2) **added three to 1.0:** `play` (an integration may play notes on
 the user's own instruments, within Rig's caps: §9.5), `panel` (an importer or an integration may add a tab to
 Perform's sidebar, which Rig draws from the plugin's description: §9.6) and `setlist` (an integration may build
 setlists from the user's library and set those songs' keys: §9.7). Everything else is 1.0 unchanged, and a 1.0 or 1.1
@@ -112,6 +112,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 | `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
+| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package, `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -396,6 +397,12 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `window.open` | plugin → host | integration (API 1.2) | `window` |
 | `window.close` | plugin → host | integration (API 1.2) | `window` |
 | `window.send` | plugin → host | integration (API 1.2) | `window` |
+| `sounds.list` | plugin → host | integration (API 1.2) | `sounds` |
+| `sounds.play` | plugin → host | integration (API 1.2) | `sounds` |
+| `sounds.set` | plugin → host | integration (API 1.2) | `sounds` |
+| `sounds.stop` | plugin → host | integration (API 1.2) | `sounds` |
+| `sounds.import` | plugin → host | integration (API 1.2) | `sounds` |
+| `sounds.remove` | plugin → host | integration (API 1.2) | `sounds` |
 
 A method outside your kind answers `unknown-method`; one you lack the permission for answers `no-permission`.
 
@@ -764,7 +771,8 @@ process of its own, on your plugin's origin.
     came before the first `onMessage` wait for it (the newest 120).
 
   `sdk/js/rig-window.js` wraps the two, and also lets the page open in a plain browser while you work on it.
-- **It is silent.** Media elements and Web Audio are off: PANIC couldn't stop them. To make sound, play notes (§9.5).
+- **It is silent.** Media elements and Web Audio are off: PANIC couldn't stop them. To make sound, play notes (§9.5) or
+  recordings (§9.9).
 - Off as well: full screen, picture in picture, pointer lock, the clipboard API, the share sheet, dragging anything out
   of the page or dropping anything into it, and the right-click menu but for Copy and Paste. The user can still copy
   and paste in a text field.
@@ -803,6 +811,83 @@ your main page isn't keeping up. Nothing is sent when the run itself ends.
 **Rates:** `window.send` 60 a second, burst 120; `window.open` and `window.close` together 2 a second, burst 4; the
 page's `send` 60 a second, burst 120 (§12).
 
+### 9.9 Recordings (API 1.2, Rig 2.3)
+
+With the `sounds` permission an integration plays **recordings**: ones in its package, and ones the user adds to it. Rain
+under an ambient pad, a distant thunderclap, a room of people. (For instruments and notes, §9.5.) Rig decodes, resamples,
+loops and mixes them itself; your page never gets the audio data or a path, only ids and words. They play beside the
+song, through its master: master level, Fade out, the recorder and the meter all apply. A song's own effects don't, but
+for the Room share you ask for.
+
+**In the package.** The manifest's optional `sounds` lists 1 to 32 of them:
+
+```json
+"sounds": [
+  { "id": "rain", "file": "sounds/rain.m4a", "label": "Rain", "loop": true, "gain": 0.8, "credit": "A. Person, CC0" },
+  { "id": "thunder", "file": "sounds/thunder.wav", "label": "Thunder", "credit": "A. Person, CC BY 4.0" }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | 1 to 32 of `a-z 0-9 -`, unique, not starting with `-` or `u-` (the user's own sounds do) |
+| `file` | A file of the package: `.wav`, `.flac`, `.m4a`, `.aac`, `.mp3`, `.caf`, `.aif` or `.aiff` |
+| `label` | What the user sees, 1 to 64 characters |
+| `loop` | How it plays unless a call says otherwise. Default `false`: once |
+| `gain` | 0 to 1, multiplied into every play's gain. Default 1 |
+| `credit` | Who made it and under which licence, 1 to 200 characters; Settings › Plugins shows it. `rigp` warns without one |
+
+Mono or stereo, 8 to 192 kHz, 0.05 s to 15 minutes. Rig decodes each file once when it installs the plugin, and refuses the
+install with the reason if one can't be played. A package with a `sounds` list may be 256 MiB in all with 64 MiB a declared
+sound (otherwise 64 MiB and 32 MiB); a zip in Worship Rig's catalogue may be 72 MiB.
+
+**The user's own.** The user adds files with **Add sounds…** on your page in Settings › Plugins, or through
+`sounds.import`. Rig copies each one, checks it, and tells the user about any it can't use. They are for your plugin only:
+at most 100 files, 320 MiB a file and 1 GiB together. An update of the plugin keeps them; Remove deletes the copies.
+
+**Calls:**
+
+- **`sounds.list {}`** → `{sounds, used, quota, maxPlaying}`. Each of `sounds` is `{id, label, user, loop, duration, bytes,
+  playing}`: `user` is `true` for the user's own (their `loop` is `true` from 10 seconds up). `missing: true` marks one whose
+  file is gone. `used` and `quota` are bytes of the user's own.
+- **`sounds.play {id, gain?, fade?, offset?, loop?, room?}`** → `{duration, loop}`. `gain` 0 to 1 (default 1, which plays the
+  file 6 dB down); `fade` in, 0 to 30 s (default 2 for a loop, 0 for a one-shot); `offset` seconds into the file; `loop`
+  instead of the sound's own; `room` 0 to 1, how much also goes to the song's Room. One id plays once at a time: a loop that is
+  playing takes the new gain, room and fade and goes on, and a one-shot starts again.
+  - `busy`: 6 of your sounds play already (12 over all plugins), the player played in the last 2 seconds (not with "Keep
+    playing quietly while I play" on), or a Fade out is running.
+  - `invalid`: no such id, a value out of range, an offset past the end. `failed`: the file is gone or changed, the audio is
+    off, or this Rig can't play sounds.
+- **`sounds.set {id, gain?, room?, fade?}`** → `{playing}`. Changes a playing sound over `fade` seconds (default 0.2).
+  `playing: false`: it wasn't playing, and nothing happened.
+- **`sounds.stop {id?, fade?}`** → `null`. Fades out over `fade` seconds (default 2); without `id`, all of yours.
+- **`sounds.import {}`** → `null` once Rig's file picker is open. Only within **2 seconds** of the user's own input on your panel
+  (a `panel.input`) or in your window (a click or a key), and one input allows one picker; otherwise `refused`. `busy`: a picker is
+  open. What they add comes as `sounds.changed`.
+- **`sounds.remove {id}`** → `null`. One of the user's own: ask them first. `refused` for one of the package's.
+
+**Events** (§10): **`sounds.changed {}`**: the list changed; ask for it again. **`sounds.ended {id, reason}`**: `end` (it
+played to its end), `error` (its file couldn't be read) or `removed` (the user removed it). **`sounds.stopped {reason}`**: Rig
+stopped all of yours. Your own `sounds.stop` sends nothing.
+
+**Rig stops them itself**, and you can't change that:
+
+- `player`: the player played a note. They fade out over 2 seconds. If the user turned on **"Keep playing quietly while I
+  play"** for your plugin (the same switch as for notes), they go on at half their gain instead, until 4 seconds after the last
+  note.
+- `panic`: PANIC, at once. `fade`: a Fade out reached the end. `audio`: the audio restarted. `page`: Rig's window reloaded.
+- Stop, Pause all, Disable, Remove, an update, a crash and Quit end them with the run (no event: the plugin is stopping).
+- A song switch does **not** stop them.
+
+**Loops needn't be perfect.** Rig overlaps a loop's last 3 seconds (a quarter of a short file) with its start, matched in
+level, so a plain field recording has no seam; its period is that much shorter than the file. Every start, stop and gain change
+is a ramp of at least 10 ms, so `fade: 0` doesn't click. All plugins' sounds together are held under −6 dBFS.
+
+Files are read as they play, so a sound starts a moment after the call (about 0.1 s). Don't use one as a click track.
+
+**Rates:** `sounds.play` and `.stop` together 4 a second, burst 12; `sounds.set` 20, burst 40; `sounds.list`, `.import` and
+`.remove` together 2, burst 6 (§12). The Mac app only.
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -823,6 +908,9 @@ page's `send` 60 a second, burst 120 (§12).
 | `window.opened` | none | Your window's page has loaded (API 1.2, §9.8) |
 | `window.closed` | `{reason}` | Your window closed: `user`, `plugin`, `failed`, `crash` (API 1.2) |
 | `window.message` | `{data}` | Your window's page sent something (API 1.2) |
+| `sounds.changed` | none | The list of sounds changed (API 1.2, §9.9) |
+| `sounds.ended` | `{id, reason}` | One of your sounds ended by itself: `end`, `error`, `removed` (API 1.2) |
+| `sounds.stopped` | `{reason}` | Rig stopped all your sounds: `player`, `panic`, `fade`, `audio`, `page` (API 1.2) |
 | `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
 
 `state.*` events are sent at once, coalesced to at most 20 a second per topic.
@@ -855,7 +943,7 @@ A failed call's result carries `error: {code, message}`. `message` is for people
 | `timeout` | Took too long |
 | `api-version` | The other side speaks a different API version |
 | `stopped` | The plugin is stopping: Rig has sent `stop`, so the call won't run (`storage.get`/`storage.set` still do, §6) |
-| `refused` | Only the user can start this: `window.open` without their input just before (API 1.2, §9.8) |
+| `refused` | Only the user can start this: `window.open` or `sounds.import` without their input just before (API 1.2, §9.8, §9.9); also removing a sound that came with the plugin |
 
 This is 1.0's set and 1.2's `refused`: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
 `RigError` whose `code` is one of these (an unknown code becomes `failed`).
@@ -888,6 +976,9 @@ This is 1.0's set and 1.2's `refused`: later minors may add codes, so treat one 
 | `window.send` (API 1.2) | 60 a second, burst 120; at most 120 messages or 4 MiB waiting for the window's page (`busy`) |
 | `window.open` + `window.close` (API 1.2) | 2 a second, burst 4, together |
 | The window page's `send` (API 1.2) | 60 a second, burst 120; more is dropped |
+| `sounds.play` + `sounds.stop` (API 1.2) | 4 a second, burst 12, together; 6 sounds at once (`busy`) |
+| `sounds.set` (API 1.2) | 20 a second, burst 40 |
+| `sounds.list` + `sounds.import` + `sounds.remove` (API 1.2) | 2 a second, burst 6, together |
 | Your page's own requests (`rig-plugin://`) | the first request for each file, and for `/`, free; others 20 a second, burst 100; 2 file reads at once (§12.1) |
 
 Anything over a limit answers `rate-limited` (or `too-large` for sizes).
@@ -929,6 +1020,7 @@ at 0.1 a second. Rig keeps one bucket per plugin per row, and all messages also 
   manifest. Rig does.)
 - `window.send` (API 1.2): a bucket of 54 a second, burst 108. Past it, or with no window open, `rig.window.send` rejects
   at once without a message (`rate-limited`, `failed`): a late frame is no use.
+- `sounds.*` (API 1.2): three buckets at 90 % of Rig's; a call past one waits its turn, in order.
 - `rig.act`, `rig.get`, `net.*` (integrations, 2.1) are not paced by the SDK yet beyond the 90 a second; Rig answers
   `rate-limited`. (PL7 decides.)
 
@@ -985,6 +1077,7 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `play` | integration | `true`: play notes on the user's instruments within Rig's caps (API 1.1, Rig 2.2; §9.5) |
 | `setlist` | integration (API 1.1) | `true`: build setlists from library songs and set their keys (§9.7) |
 | `window` | integration (API 1.2) | `true`: a window of its own, with a `window` block (§9.8) |
+| `sounds` | integration (API 1.2) | `true`: play recordings, its own (the `sounds` list) and ones the user adds (§9.9) |
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do);
 anything only the person at the Mac may do; installing executable files; listening sockets or new processes; loopback
@@ -1011,7 +1104,8 @@ tokens and trust.
   A manifest that asks for `play` must say `"api": "1.1"` (Rig refuses `play` in a 1.0 manifest) and should say
   `"minRig": "2.2.0"` (`rigp validate` requires it). With the SDK, pass `api: '1.1'` to `new RigPlugin()`.
 - **1.2** (Rig 2.3) adds the `window` permission and manifest block, `window.open` / `window.close` / `window.send`, the
-  `window.*` events and the error code `refused`. A manifest that asks for `window` must say `"api": "1.2"` (Rig refuses
+  `window.*` events and the error code `refused`; and the `sounds` permission and manifest list, the six `sounds.*` methods
+  and the `sounds.*` events (the same rules as for `window` below). A manifest that asks for `window` must say `"api": "1.2"` (Rig refuses
   `window` in an older one) and should say `"minRig": "2.3.0"` (`rigp validate` requires it). With the SDK, pass
   `api: '1.2'` to `createPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and

@@ -112,6 +112,7 @@
   "#/$defs/integrationPermissions/properties/play/const": true,
   "#/$defs/integrationPermissions/properties/setlist/const": true,
   "#/$defs/integrationPermissions/properties/window/const": true,
+  "#/$defs/integrationPermissions/properties/sounds/const": true,
   "#/$defs/actionName/enum": [
    "prevSong",
    "nextSong",
@@ -253,11 +254,31 @@
   "#/$defs/windowBlock/properties/minWidth/exclusiveMinimum": 0,
   "#/$defs/windowBlock/properties/minHeight/type": "number",
   "#/$defs/windowBlock/properties/minHeight/exclusiveMinimum": 0,
+  "#/$defs/soundList/type": "array",
+  "#/$defs/soundList/minItems": 1,
+  "#/$defs/soundList/maxItems": 32,
+  "#/$defs/sound/type": "object",
+  "#/$defs/sound/required/id": true,
+  "#/$defs/sound/required/file": true,
+  "#/$defs/sound/required/label": true,
+  "#/$defs/sound/additionalProperties": false,
+  "#/$defs/sound/properties/id/type": "string",
+  "#/$defs/sound/properties/id/pattern": "^(?!u-)[a-z0-9][a-z0-9-]{0,31}$",
+  "#/$defs/sound/properties/file/pattern": "\\.([wW][aA][vV]|[fF][lL][aA][cC]|[mM]4[aA]|[aA][aA][cC]|[mM][pP]3|[cC][aA][fF]|[aA][iI][fF][fF]?)$",
+  "#/$defs/sound/properties/label/minLength": 1,
+  "#/$defs/sound/properties/label/maxLength": 64,
+  "#/$defs/sound/properties/loop/type": "boolean",
+  "#/$defs/sound/properties/gain/type": "number",
+  "#/$defs/sound/properties/gain/minimum": 0,
+  "#/$defs/sound/properties/gain/maximum": 1,
+  "#/$defs/sound/properties/credit/minLength": 1,
+  "#/$defs/sound/properties/credit/maxLength": 200,
   "#/allOf/0/then/required/entry": true,
   "#/allOf/0/then/required/importer": true,
   "#/allOf/0/then/properties/integration": false,
   "#/allOf/0/then/properties/content": false,
   "#/allOf/0/then/properties/window": false,
+  "#/allOf/0/then/properties/sounds": false,
   "#/allOf/1/then/required/entry": true,
   "#/allOf/1/then/required/integration": true,
   "#/allOf/1/then/properties/importer": false,
@@ -270,7 +291,8 @@
   "#/allOf/2/then/properties/importer": false,
   "#/allOf/2/then/properties/integration": false,
   "#/allOf/2/then/properties/panel": false,
-  "#/allOf/2/then/properties/window": false
+  "#/allOf/2/then/properties/window": false,
+  "#/allOf/2/then/properties/sounds": false
  },
  "messages": {
   "#/type": "object",
@@ -335,7 +357,13 @@
    "setlist.undo",
    "window.open",
    "window.close",
-   "window.send"
+   "window.send",
+   "sounds.list",
+   "sounds.play",
+   "sounds.set",
+   "sounds.stop",
+   "sounds.import",
+   "sounds.remove"
   ],
   "#/$defs/fromHost/allOf/1/properties/t/enum": [
    "welcome",
@@ -517,7 +545,13 @@
    "setlist.undo",
    "window.open",
    "window.close",
-   "window.send"
+   "window.send",
+   "sounds.list",
+   "sounds.play",
+   "sounds.set",
+   "sounds.stop",
+   "sounds.import",
+   "sounds.remove"
   ],
   "#/$defs/call/properties/args/type": "object",
   "#/$defs/call/allOf/0/then/required/args": true,
@@ -549,6 +583,9 @@
   "#/$defs/call/allOf/26/then/required/args": true,
   "#/$defs/call/allOf/27/then/required/args": true,
   "#/$defs/call/allOf/29/then/required/args": true,
+  "#/$defs/call/allOf/30/then/required/args": true,
+  "#/$defs/call/allOf/31/then/required/args": true,
+  "#/$defs/call/allOf/33/then/required/args": true,
   "#/$defs/result/required/id": true,
   "#/$defs/result/required/ok": true,
   "#/$defs/result/properties/ok/type": "boolean",
@@ -575,7 +612,10 @@
      "play.player",
      "window.opened",
      "window.closed",
-     "window.message"
+     "window.message",
+     "sounds.changed",
+     "sounds.ended",
+     "sounds.stopped"
     ]
    },
    {
@@ -597,7 +637,10 @@
    "play.player",
    "window.opened",
    "window.closed",
-   "window.message"
+   "window.message",
+   "sounds.changed",
+   "sounds.ended",
+   "sounds.stopped"
   ],
   "#/$defs/event/properties/name/anyOf/1/type": "string",
   "#/$defs/event/properties/name/anyOf/1/pattern": "^state\\.(song|setlist|snapshot|transport|lock|library\\.index|library\\.charts)$",
@@ -613,6 +656,8 @@
   "#/$defs/event/allOf/8/then/required/data": true,
   "#/$defs/event/allOf/9/then/required/data": true,
   "#/$defs/event/allOf/10/then/required/data": true,
+  "#/$defs/event/allOf/11/then/required/data": true,
+  "#/$defs/event/allOf/12/then/required/data": true,
   "#/$defs/status/type": "object",
   "#/$defs/status/required/state": true,
   "#/$defs/status/properties/text/maxLength": 80,
@@ -1070,6 +1115,68 @@
    "number",
    "boolean",
    "null"
-  ]
+  ],
+  "#/$defs/args.sounds.play/type": "object",
+  "#/$defs/args.sounds.play/required/id": true,
+  "#/$defs/args.sounds.play/properties/id/type": "string",
+  "#/$defs/args.sounds.play/properties/id/pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+  "#/$defs/args.sounds.play/properties/gain/type": "number",
+  "#/$defs/args.sounds.play/properties/gain/minimum": 0,
+  "#/$defs/args.sounds.play/properties/gain/maximum": 1,
+  "#/$defs/args.sounds.play/properties/fade/type": "number",
+  "#/$defs/args.sounds.play/properties/fade/minimum": 0,
+  "#/$defs/args.sounds.play/properties/fade/maximum": 30,
+  "#/$defs/args.sounds.play/properties/offset/type": "number",
+  "#/$defs/args.sounds.play/properties/offset/minimum": 0,
+  "#/$defs/args.sounds.play/properties/offset/maximum": 900,
+  "#/$defs/args.sounds.play/properties/loop/type": "boolean",
+  "#/$defs/args.sounds.play/properties/room/type": "number",
+  "#/$defs/args.sounds.play/properties/room/minimum": 0,
+  "#/$defs/args.sounds.play/properties/room/maximum": 1,
+  "#/$defs/args.sounds.set/type": "object",
+  "#/$defs/args.sounds.set/required/id": true,
+  "#/$defs/args.sounds.set/anyOf": [
+   {
+    "required": [
+     "gain"
+    ]
+   },
+   {
+    "required": [
+     "room"
+    ]
+   }
+  ],
+  "#/$defs/args.sounds.set/properties/id/type": "string",
+  "#/$defs/args.sounds.set/properties/id/pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+  "#/$defs/args.sounds.set/properties/gain/type": "number",
+  "#/$defs/args.sounds.set/properties/gain/minimum": 0,
+  "#/$defs/args.sounds.set/properties/gain/maximum": 1,
+  "#/$defs/args.sounds.set/properties/room/type": "number",
+  "#/$defs/args.sounds.set/properties/room/minimum": 0,
+  "#/$defs/args.sounds.set/properties/room/maximum": 1,
+  "#/$defs/args.sounds.set/properties/fade/type": "number",
+  "#/$defs/args.sounds.set/properties/fade/minimum": 0,
+  "#/$defs/args.sounds.set/properties/fade/maximum": 30,
+  "#/$defs/args.sounds.set/anyOf/0/required/gain": true,
+  "#/$defs/args.sounds.set/anyOf/1/required/room": true,
+  "#/$defs/args.sounds.stop/type": "object",
+  "#/$defs/args.sounds.stop/properties/id/type": "string",
+  "#/$defs/args.sounds.stop/properties/id/pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+  "#/$defs/args.sounds.stop/properties/fade/type": "number",
+  "#/$defs/args.sounds.stop/properties/fade/minimum": 0,
+  "#/$defs/args.sounds.stop/properties/fade/maximum": 30,
+  "#/$defs/args.sounds.remove/type": "object",
+  "#/$defs/args.sounds.remove/required/id": true,
+  "#/$defs/args.sounds.remove/properties/id/type": "string",
+  "#/$defs/args.sounds.remove/properties/id/pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+  "#/$defs/data.sounds.ended/type": "object",
+  "#/$defs/data.sounds.ended/required/id": true,
+  "#/$defs/data.sounds.ended/required/reason": true,
+  "#/$defs/data.sounds.ended/properties/id/type": "string",
+  "#/$defs/data.sounds.ended/properties/reason/type": "string",
+  "#/$defs/data.sounds.stopped/type": "object",
+  "#/$defs/data.sounds.stopped/required/reason": true,
+  "#/$defs/data.sounds.stopped/properties/reason/type": "string"
  }
 }
