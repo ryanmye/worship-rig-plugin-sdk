@@ -49,8 +49,8 @@
 
 // API 1.5 (Rig 2.6): `mini: true` on up to four panel items puts them on the menu-bar popover's card while the plugin
 // plays (spec/api.md §9.6); with "api": "1.5" in the manifest and `api: '1.5'` here.
-// API 1.6 (Rig 2.8): up to 160 `sounds` and 48 options in a choice; a song's `halfMemory` and a place's `reach`, for songs
-// that need less memory (spec/api.md §9.10); with "api": "1.6" in the manifest and `api: '1.6'` here.
+// API 1.6 (Rig 2.8): up to 320 `sounds` and 48 options in a choice; a song's `halfMemory` and a place's `reach`, for songs
+// that need less memory (spec/api.md §9.10); sampled sounds that come with the plugin, the manifest's `soundPack` (§9.12); with "api": "1.6" in the manifest and `api: '1.6'` here.
 
 /** The API version this SDK speaks (the newest minor it knows). */
 export const API_VERSION = '1.6';
@@ -106,6 +106,7 @@ export const METHODS = Object.freeze({
   'play.level': 'plugin',
   'play.spots': 'plugin',
   'surround.set': 'plugin',
+  'soundPack.get': 'plugin',
   'window.open': 'plugin',
   'window.close': 'plugin',
   'window.send': 'plugin',
@@ -128,7 +129,7 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
   'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player',
   'window.opened', 'window.closed', 'window.message', 'sounds.changed', 'sounds.ended', 'sounds.stopped',
-  'surround.changed']);
+  'surround.changed', 'soundPack.changed', 'instruments.changed']);
 
 /** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
  * per-call ones before sending, so a mistake fails fast without a round trip. */
@@ -1077,6 +1078,22 @@ export class RigPlugin {
   }
 
   /**
+   * API 1.6 `soundPack` (spec/api.md §9.12; for a plugin whose manifest names one): the sampled sounds that come with it.
+   *   state            what was there at the welcome: 'ready', 'getting', 'missing', 'old', 'changed'; undefined before
+   *                    start(), and on a Rig before 2.8
+   *   get()            → {state}   fetch them, as "Get its sounds" in Settings does: only within 2 s of the user's input on your
+   *                    panel or window (`refused`). A folder the user changed stays ('changed')
+   *   onChanged(fn)    → unsubscribe; fn(state) when it changes
+   */
+  get soundPack() {
+    return {
+      state: this._welcome?.soundPack?.state,
+      get: () => this.call('soundPack.get', {}),
+      onChanged: (fn) => this.on('soundPack.changed', (m) => fn(isPlainObject(m) ? m.state : undefined)),
+    };
+  }
+
+  /**
    * API 1.1 `setlist` (spec/api.md §9.7; needs the `setlist` permission and `api: '1.1'`). Builds a setlist from
    * library songs and sets those songs' keys; Rig never touches a setlist the user made.
    *   set({name, items, hands?}) → {id, created, songs, keys}   checked here first (invalid / too-large)
@@ -1138,7 +1155,10 @@ export class RigPlugin {
     };
   }
 
-  /** The welcome message: {api, rig, grants, settings, limits}; null before start() resolves. */
+  /**
+   * The welcome message: {api, rig, grants, settings, limits}; null before start() resolves. With a `soundPack` in the
+   * manifest (API 1.6) also soundPack: {state, version}, then on('soundPack.changed') (spec/api.md §9.12).
+   */
   get welcome() {
     return this._welcome;
   }
@@ -1595,7 +1615,7 @@ export class RigPlugin {
     }
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
     this._welcome = Object.freeze({ api: m.api, rig: m.rig, grants: obj(m.grants), settings: obj(m.settings),
-      limits: obj(m.limits) });
+      limits: obj(m.limits), ...(m.soundPack ? { soundPack: obj(m.soundPack) } : {}) });
     this._settings = obj(m.settings);
     this._state = 'running';
     waiter.resolve(this._welcome);

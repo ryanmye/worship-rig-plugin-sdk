@@ -43,15 +43,27 @@ test('rigp: sounds on an integration, API 1.2 and Rig 2.3; its rules in their ex
   assert.ok(summarizePermissions(W).includes('Plays its own sounds, and sounds you add to it'));
 });
 
-test('up to 32 sounds below API 1.3, 64 below 1.6, 160 from it', () => {
+test('up to 32 sounds below API 1.3, 64 below 1.6, 320 from it', () => {
   const list = (n) => Array.from({ length: n }, (_, i) => ({ ...W.sounds[0], id: `s${i}` }));
   assert.deepEqual(checkManifest({ ...W, sounds: list(32) }).errors, []);
   assert.ok(checkManifest({ ...W, sounds: list(33) }).errors.includes('/sounds: at most 32 below API 1.3 (it lists 33)'));
   assert.deepEqual(checkManifest({ ...W, api: '1.3', minRig: '2.4.0', sounds: list(64) }).errors, []);
   assert.ok(checkManifest({ ...W, api: '1.5', minRig: '2.6.0', sounds: list(65) }).errors
     .includes('/sounds: at most 64 below API 1.6 (it lists 65)'));
-  assert.deepEqual(checkManifest({ ...W, api: '1.6', minRig: '2.8.0', sounds: list(160) }).errors, []);
-  assert.equal(schema({ ...W, sounds: list(161) }).valid, false);
+  assert.deepEqual(checkManifest({ ...W, api: '1.6', minRig: '2.8.0', sounds: list(320) }).errors, []);
+  assert.equal(schema({ ...W, sounds: list(321) }).valid, false);
+});
+
+test('a manifest is at most 64 KiB, 192 KiB from API 1.6', (t) => {
+  const dir = folder(t);
+  const write = (m, pad) => writeFileSync(join(dir, 'manifest.json'), JSON.stringify(m).padEnd(pad));
+  const says = () => validate(join(dir, 'manifest.json')).errors.join('\n');
+  write({ ...W, api: '1.6', minRig: '2.8.0' }, 192 << 10);
+  assert.doesNotMatch(says(), /KiB/);
+  write({ ...W, api: '1.6', minRig: '2.8.0' }, (192 << 10) + 1);
+  assert.match(says(), /manifest\.json: 196609 bytes; Rig takes at most 192 KiB/);
+  write(W, (64 << 10) + 1);
+  assert.match(says(), /manifest\.json: 65537 bytes; Rig takes at most 64 KiB below API 1\.6/);
 });
 
 test('schema: what a sound may be', () => {

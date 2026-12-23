@@ -1,6 +1,6 @@
 # Worship Rig plugin API 1.6
 
-Status: **1.6**, for Worship Rig 2.8. 1.6 allows 160 sounds and 48 options, and songs that need less memory (§9.10). 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
+Status: **1.6**, for Worship Rig 2.8. 1.6 lets a plugin bring its own sampled sounds (§9.12), allows 320 sounds and 48 options, and songs that need less memory (§9.10). 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
 `play.spots`, `spot` in `play.notes`, `pos` in `sounds.play` / `sounds.set`, and Rig's Surround switch in a panel, **and adds the `songs` permission**: songs of its own in the user's library (§9.10). **1.3** (Rig 2.4)
 **added to 1.2's `play` permission** (§9.5): a note's own fade-in, `fade` in
 `play.notes`, and `play.level`, the level of your own notes. **1.2** (Rig 2.3) **added two permissions to 1.1:** `window` (an integration may have a window of
@@ -91,7 +91,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 
 ## 4. Manifest
 
-`manifest.json` is one JSON object. Unknown fields are refused, so a typo can't pass silently.
+`manifest.json` is one JSON object, at most 64 KiB (192 KiB from API 1.6). Unknown fields are refused, so a typo can't pass silently.
 
 ### 4.1 Fields
 
@@ -115,7 +115,8 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 | `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
-| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3, 1–160 from API 1.6), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
+| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3, 1–320 from API 1.6), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
+| `soundPack` | no | API 1.6 (Rig 2.8), integrations: a folder of sampled instruments that comes with the plugin into My Samples (§9.12) |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -263,8 +264,8 @@ installed ── start ──▶ starting ── hello ──▶ [settings.migra
 ### 8.1 Envelope
 
 - Every message is a JSON object with `v: 1` and a type `t`.
-- A message is at most **64 KiB** (65 536 bytes of UTF-8 JSON text). The one exception is an `out.write` call, which
-  may also carry one chunk: up to 64 KiB plus the base64 of `limits.chunk` bytes.
+- A message is at most **64 KiB** (65 536 bytes of UTF-8 JSON text), with two exceptions: an `out.write` call may also carry
+  one chunk, up to 64 KiB plus the base64 of `limits.chunk` bytes, and from API 1.6 Rig's answer to `sounds.list` may be 256 KiB.
 - **Readers ignore fields they don't know**, so later minor versions can add fields. Rig refuses an unknown `t`.
 - **Each direction has its own types.** A plugin sends only `hello`, `call`, `result`, `status`, `progress`, `log`,
   `pong` and `bye`; Rig sends only `welcome`, `call`, `result`, `event`, `ping` and `stop`. The schema's entry points
@@ -279,7 +280,7 @@ installed ── start ──▶ starting ── hello ──▶ [settings.migra
 
 ### 8.1.1 Message budgets
 
-Every message must fit in 64 KiB. These caps keep each one inside it:
+Every message must fit in 64 KiB (but for the two of §8.1). These caps keep each one inside it:
 
 | Message | Cap |
 |---|---|
@@ -291,6 +292,7 @@ Every message must fit in 64 KiB. These caps keep each one inside it:
 | `fs.list` result | one page: ≤ `limit` entries (default and most 1000; Rig makes the page smaller if it would pass 60 KiB) |
 | `importer.scan` result | one page: ≤ `limit` items (at most 100), each `name` ≤ 128 characters |
 | `importer.scan`, a whole scan | ≤ 2000 items in ≤ 40 pages (about 2.6 MB at most), keys unique across pages |
+| `sounds.list` result | 64 KiB; 256 KiB from API 1.6, room for the most sounds there can be |
 | The SDK's send queue | ≤ 1000 messages and ≤ 32 MiB of text; past either, `call()` answers `busy` |
 | `importer.import` call | ≤ 500 keys; Rig sends more in further calls |
 | `out.write` call | 64 KiB plus the base64 of one chunk |
@@ -398,6 +400,7 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `play.level` | plugin → host | integration (API 1.3) | `play` |
 | `play.spots` | plugin → host | integration (API 1.4) | `play` |
 | `surround.set` | plugin → host | integration (API 1.4) | `play` or `sounds` |
+| `soundPack.get` | plugin → host | integration (API 1.6) | none; a `soundPack` in the manifest |
 | `setlist.set` | plugin → host | integration (API 1.1) | `setlist` |
 | `setlist.undo` | plugin → host | integration (API 1.1) | `setlist` |
 | `window.open` | plugin → host | integration (API 1.2) | `window` |
@@ -874,7 +877,7 @@ loops and mixes them itself; your page never gets the audio data or a path, only
 song, through its master: master level, Fade out, the recorder and the meter all apply. A song's own effects don't, but
 for the Room share you ask for.
 
-**In the package.** The manifest's optional `sounds` lists 1 to 32 of them (1 to 64 with `"api": "1.3"`, Rig 2.4; 1 to 160 with `"api": "1.6"`, Rig 2.8):
+**In the package.** The manifest's optional `sounds` lists 1 to 32 of them (1 to 64 with `"api": "1.3"`, Rig 2.4; 1 to 320 with `"api": "1.6"`, Rig 2.8):
 
 ```json
 "sounds": [
@@ -963,6 +966,8 @@ removes any other song, never puts one in a setlist and never selects one (that 
   - The user has changed the song → **`edited`**, and theirs stays. `force: true` replaces it all the same, only within 2 s
     of the user's own input on your panel or window, once per input (else `refused`): ask them, then send it.
   - Making the same song again changes nothing and shows nothing.
+  - Rig tells the user what changed, with Undo. From Rig 2.8 what you do within 10 s is one message with one Undo ("Moods updated
+    18 songs"), so you can renew all your songs after an update. With `force` each has its own.
 - **`songs.list {}`** → `{songs: [{id, name, edited}], max}`: your own, in the library's order.
 - **`songs.read {id}`** → `{id, name, edited, song}`: the song as it is now, the user's changes included, in the same format.
   Each place's `instrument` is one wish `{id, name, kind}`. You can send `song` back to `songs.make` as it is.
@@ -1086,6 +1091,63 @@ from all sides, for rain or a room. Four of these play at once at most (`busy`).
 
 **Rates:** `play.spots` 4 a second, burst 8; `surround.set` 2, burst 4 (§12). The Mac app only.
 
+### 9.12 Sampled sounds that come with the plugin (API 1.6, Rig 2.8)
+
+A plugin that plays sampled instruments of its own (through `songs.make`) can bring them. The manifest's `soundPack` names one
+folder of samples. When the user turns the plugin on, the permission sheet says what comes along and how big it is; Rig then
+downloads the folder, checks it and puts it in **My Samples**, and the plugin's songs find the instruments at once.
+
+```json
+"soundPack": {
+  "name": "Moods sounds", "version": "1.2.0",
+  "files": "<digest of its files>", "bytes": 161447702,
+  "earlier": ["<digest of 1.1.0>", "<digest of 1.0.0>"],
+  "url": "https://github.com/example/moods/releases/download/v1.2.0/Moods-sounds-1.2.0.zip",
+  "sha256": "<hex>", "size": 154784416
+}
+```
+
+| Field | |
+|---|---|
+| `name` | The folder's name in My Samples, 2–64 of `A–Z a–z 0–9`, space, `_ . -`. Keep it from version to version |
+| `version` | The sounds' own version. Raise it only when a file of theirs changes |
+| `files` | Their digest: SHA-256 of the canonical JSON (§16) of `{path: SHA-256}` for every file, dot files left out. Rig knows the folder by it, whoever put it there, and never downloads what is there already |
+| `bytes` | All files together, at most 640 MiB |
+| `earlier` | The digests of the versions you published before, at most 64. A folder that is one of them is brought up to date. Any other folder of that name is the user's: Rig leaves it alone and says so |
+| `url`, `sha256`, `size` | The zip, a release asset on GitHub (Rig downloads from nowhere else), at most 512 MiB. All three or none. Without them, or in an unsigned plugin, the sounds come only from a folder called `name` beside the plugin's own when it is added from a folder |
+
+**The zip** holds one folder, `name`, with a `manifest.json` that lists the instruments (as a `samples` item's: permissions.md) and
+their recordings: `.wav .flac .m4a .aac .mp3 .caf .aif .aiff`, and `.json .md .txt`. No program, no link, no `songs` folder
+and no `pack.json` (make songs with `songs.make`). At most 4000 files, 64 MiB each. `rigp sounds pack` makes the zip and
+prints the block; `rigp sounds check <plugin> <folder | zip>` compares the two. Don't write the plugin's version, a date or
+anything else that changes with each release into the folder: that is a new version, and everybody downloads it again.
+
+**What the plugin sees.** `welcome.soundPack`, and `soundPack.changed` with the same `{state, version}` when it changes.
+`version` is the one your manifest names.
+
+| `state` | |
+|---|---|
+| `ready` | They are in My Samples |
+| `getting` | They are on their way |
+| `missing` | They aren't there: the user went without them, deleted them, or they couldn't be downloaded |
+| `old` | An earlier version is there. The new one comes by itself, or on the plugin's page in Settings |
+| `changed` | The user has changed the folder, or has one of their own by that name. Rig won't touch it |
+
+- **`soundPack.get {}`** → `{state}`, the state after it. Fetches the sounds, as **Get its sounds** on your page in Settings does: the
+  same download, checks and progress there. For a button of your own beside "some sounds are missing". Only within **2 seconds** of the
+  user's own input on your panel or in your window, once per input; otherwise `refused` (a press on a phone doesn't count). It is also the
+  yes of a user who went without them before. One download at a time: a second press changes nothing. `changed`: the user's folder stays
+  as it is. `soundPack.changed` says how it went. `invalid`: the manifest has no `soundPack`.
+
+Work in every state: say in your panel which sounds are missing, and let the rest play. `instruments.changed` (`{}`; needs the
+`songs` permission) comes whenever My Samples was read again, for whatever reason: look for what you missed
+(`instruments.find`) and make your songs again then.
+
+**Updates.** With **Update automatically** on, a new version of the plugin and its sounds go in at the same quiet moment; the
+sounds are only downloaded when `files` changed. If they can't be downloaded the plugin updates by itself, and Rig tries again
+with its next check. The new folder takes the old one's place in one step, so there is never half of one.
+**When the plugin is removed** Rig asks once whether its sounds go to the Trash too, and names the songs that use them.
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -1110,6 +1172,8 @@ from all sides, for rain or a room. Four of these play at once at most (`busy`).
 | `sounds.ended` | `{id, reason}` | One of your sounds ended by itself: `end`, `error`, `removed` (API 1.2) |
 | `sounds.stopped` | `{reason}` | Rig stopped all your sounds: `player`, `panic`, `fade`, `audio`, `page` (API 1.2) |
 | `surround.changed` | `{mode}` | How placed music plays changed: `off`, `headphones`, `speakers` (API 1.4, §9.11); for a plugin with `play` or `sounds` |
+| `soundPack.changed` | `{state, version}` | The sounds that come with your plugin arrived, went or were changed (API 1.6, §9.12) |
+| `instruments.changed` | none | My Samples was read again: there may be other instruments (API 1.6, §9.12); for a plugin with `songs` |
 | `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
 
 `state.*` events are sent at once, coalesced to at most 20 a second per topic.
@@ -1142,7 +1206,7 @@ A failed call's result carries `error: {code, message}`. `message` is for people
 | `timeout` | Took too long |
 | `api-version` | The other side speaks a different API version |
 | `stopped` | The plugin is stopping: Rig has sent `stop`, so the call won't run (`storage.get`/`storage.set` still do, §6) |
-| `refused` | Only the user can start this: `window.open` or `sounds.import` without their input just before (API 1.2, §9.8, §9.9), `surround.set` (API 1.4, §9.11), or `songs.make` with `force` (API 1.4, §9.10); also removing a sound that came with the plugin |
+| `refused` | Only the user can start this: `window.open` or `sounds.import` without their input just before (API 1.2, §9.8, §9.9), `surround.set` (API 1.4, §9.11), `soundPack.get` (API 1.6, §9.12), or `songs.make` with `force` (API 1.4, §9.10); also removing a sound that came with the plugin |
 | `edited` | The user has changed the song this plugin made, so it stays as it is (API 1.4, §9.10) |
 
 This is 1.0's set, 1.2's `refused` and 1.4's `edited`: later minors may add codes, so treat one you don't know as `failed`. The SDK rejects with a
@@ -1170,6 +1234,7 @@ This is 1.0's set, 1.2's `refused` and 1.4's `edited`: later minors may add code
 | `play.level` (API 1.3) | 2 a second, burst 4 |
 | `play.spots` (API 1.4) | 4 a second, burst 8; 1–16 spots a call, 16 a session (§9.11) |
 | `surround.set` (API 1.4) | 2 a second, burst 4; only just after the user's own input |
+| `soundPack.get` (API 1.6) | as `sounds.list`; only just after the user's own input |
 | An importer run | `quotaGB` bytes, 2000 files (folders and conversions count), the 25 GB free-disk floor, a 10-minute scan, an hour per `importer.import` call, 600 s idle |
 | `rig.act` (integrations) | 10 a second; PANIC its own 5 a second; heavy library operations 2 a second, burst 4 |
 | `rig.get` (integrations) | 2 a second |
@@ -1330,7 +1395,7 @@ tokens and trust.
 - **1.5** (Rig 2.6) adds `mini` on a panel's items (§9.6). A plugin that sends it must say `"api": "1.5"` (Rig refuses it from an
   older one) and `"minRig": "2.6.0"` (`rigp validate` requires the two together). With the SDK, pass `api: '1.5'` to
   `createPlugin()`. Without it a plugin has a card on Rig 2.6 all the same.
-- **1.6** (Rig 2.8) takes 160 `sounds` (§9.9) and 48 options in a panel's choice (§9.6), and adds `halfMemory` and `reach` to
+- **1.6** (Rig 2.8) adds `soundPack`, sampled sounds that come with the plugin (§9.12), takes 320 `sounds` (§9.9) and 48 options in a panel's choice (§9.6), and adds `halfMemory` and `reach` to
   a song a plugin makes (§9.10). A plugin that uses any of them must say `"api": "1.6"` (Rig refuses it from an older one)
   and `"minRig": "2.8.0"` (`rigp validate` requires the two together). With the SDK, pass `api: '1.6'` to `createPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
@@ -1426,7 +1491,7 @@ the signed files:
   warned about). `pack <dir>` writes a deterministic zip (stored, dated 1980, mode 0644, sorted), prints its SHA-256
   and size, and leaves dot files out, as a folder install skips them. `verify <dir | zip>` checks `SIGNATURE.json`'s
   hashes and signature and refuses any unlisted file, dot files included (§16). `sign`, `catalogue` and `keygen`
-  are for releases (§16, §19); `README.md` has the commands.
+  are for releases (§16, §19), `sounds` for the sampled sounds that come with a plugin (§9.12); `README.md` has the commands.
 - The SDK also keeps to Rig's limits where breaking them would cost the plugin: it paces `storage` under Rig's bucket
   and sends only the five `progress` item fields Rig accepts (§12).
 
@@ -1457,6 +1522,8 @@ fetched by the daily update check:
   before it enables anything.
 - `zip.url` is an HTTPS download, a release asset of the plugin's own repository, named `<id>-<version>.zip`. Rig
   checks `size` and `sha256` before it opens the zip, then checks `SIGNATURE.json` as for any signed plugin.
+- `soundPack` (optional, Rig 2.8; also on a release in `newer` or `large`) is `{name, version, size}`, so that Available can say
+  what comes along. What Rig downloads is what the signed manifest names (§9.12). Earlier Rigs ignore it.
 - `revoked` lists versions Rig must not install, and stops and disables when installed (`stop.reason` `revoked`). A
   revoked version is never in `plugins`, nor in an entry's `newer`.
 - The tools: `rigp catalogue add --index <index.json> --key <pem> --zip <zip> --url <url>` adds a release from a signed
@@ -1516,7 +1583,9 @@ A plugin's page in Settings › Plugins has a switch, **Update automatically**.
   plugin's window and import closed. Your plugin gets `stop` with reason `reload`, then starts again if it was running. Keep
   what you need in `storage`: it stays, and so do the settings and the user's own sounds.
 - An update by itself never asks for more. If the new version's `permissions` or `kind` go beyond what the user approved, it
-  waits until the user updates and sees the sheet (§13).
+  waits until the user updates and sees the sheet (§13). From Rig 2.8 other `exports` don't count for a signed plugin from the
+  catalogue: new ones can be taught at once, and the notice says how many there are. Keep an export's `name` when you change its
+  `label`: a pedal or key the user taught it is kept by the name.
 - It never changes the `id`, never goes to a lower or the same `version`, and never goes from signed to unsigned.
 - **From a folder**, Rig looks at `manifest.json` at launch, when Settings › Plugins opens and every 15 minutes. It takes a
   higher `version` once every file is on the Mac and nothing has changed for 30 seconds (10 minutes if a file the installed

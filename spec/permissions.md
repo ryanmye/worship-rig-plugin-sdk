@@ -281,6 +281,8 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 - What it sends can't name a file, a folder or an address; Rig builds the song itself from the fields it knows.
 - It also sees which instruments the user has, their own samples included: names, kinds and the library or folder each
   came from. Never a path, never the audio. That is the sheet's second line.
+- Sampled sounds that come with the plugin (the manifest's `soundPack`, api.md §9.12) need no permission: they are files the
+  user agrees to on the sheet, and the plugin sees only their state.
 - The songs say which plugin made them, are listed on its page in Settings with **Remove**, and stay when the plugin goes.
 
 ## Both code kinds
@@ -336,7 +338,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `net` | Connect to *host*, port *N*, on your local network (or: on the internet) |
 | `net`, a `$setting:` host | Connect to the address in its “*Label*” setting (by default *host*), port *N*, … ; with no default: (none until you type one) |
 | `net`, a `lan` entry (Rig 2.1) | Connect to this Mac on port *N* (one line per port; none for Rig's own ports 8437–8459) |
-| `exports` | Add “*label*” to MIDI Learn and pedals |
+| `exports` | Add “*label*” to MIDI Learn and pedals; more than one, from Rig 2.8: Add *N* controls to MIDI Learn and pedals, with their labels behind **Show** |
 | `panel` (Rig 2.2) | Add a tab to Perform's sidebar |
 | `window` (Rig 2.3) | Open its own window |
 | `sounds` (Rig 2.3) | Play its own sounds, and sounds you add to it |

@@ -78,6 +78,15 @@ export const MANIFESTS = {
     kind: 'integration', minRig: '2.5.0', entry: 'main.js', license: 'MIT',
     permissions: { songs: true }, integration: {},
   },
+  // API 1.6: sampled sounds that come with it
+  packIntegration: {
+    api: '1.6', id: 'org.example.moods', name: 'Moods', version: '1.2.0', author: 'Example Author',
+    kind: 'integration', minRig: '2.8.0', entry: 'main.js', license: 'MIT',
+    permissions: { songs: true }, integration: {},
+    soundPack: { name: 'Moods sounds', version: '1.1.0', files: 'a'.repeat(64), bytes: 161447702,
+      earlier: ['b'.repeat(64), 'c'.repeat(64)], sha256: 'd'.repeat(64), size: 154784416,
+      url: 'https://github.com/example/moods/releases/download/v1.2.0/Moods-sounds-1.1.0.zip' },
+  },
   panelImporter: {
     api: '1.1', id: 'org.example.panel-importer', name: 'Panel importer', version: '0.1.0', author: 'Example Author',
     kind: 'importer', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
@@ -135,6 +144,8 @@ export const MESSAGES = [
   { v: 1, t: 'welcome', api: '1.0', rig: '2.0.0', grants: { read: [{ h: 'h1', label: 'Library.pkg' }] },
     settings: { padSeconds: 60 }, limits: { quotaGB: 40, chunk: 1048576 } },
   { v: 1, t: 'welcome', api: '1.0', rig: '2.1.0', grants: { read: ['song', 'snapshot'] }, settings: {}, limits: {} },
+  { v: 1, t: 'welcome', api: '1.6', rig: '2.8.0', grants: { songs: true }, settings: {}, limits: {},
+    soundPack: { state: 'ready', version: '1.1.0' } },
   call('a', 'rig.info', {}),
   call(0, 'settings.get'),
   call(1, 'settings.migrate', { from: 1, to: 2, values: { a: 1 } }),
@@ -183,6 +194,7 @@ export const MESSAGES = [
     { id: 'n', az: -180, el: -30, dist: 2, width: 0 }], secs: 120 }),
   call(294, 'play.notes', { events: [{ at: 0, note: 60, vel: 40, dur: 9, spot: 'left' }] }),
   call(295, 'surround.set', { mode: 'headphones' }),
+  call(296, 'soundPack.get', {}), // API 1.6
   call(30, 'play.stop', {}),
   call(31, 'setlist.set', { name: 'Sunday 9:00', items: [{ song: 'song:abc', key: 'F#m' }, { song: 'song:def' }],
     hands: 'keep' }),
@@ -217,6 +229,8 @@ export const MESSAGES = [
   { v: 1, t: 'event', name: 'sounds.ended', data: { id: 'thunder-1', reason: 'end' } },
   { v: 1, t: 'event', name: 'sounds.stopped', data: { reason: 'panic' } },
   { v: 1, t: 'event', name: 'surround.changed', data: { mode: 'speakers' } },
+  { v: 1, t: 'event', name: 'soundPack.changed', data: { state: 'getting', version: '1.1.0' } }, // API 1.6
+  { v: 1, t: 'event', name: 'instruments.changed', data: {} },
   { v: 1, t: 'result', id: 33, ok: false, error: { code: 'refused', message: 'the user did not ask' } },
   { v: 1, t: 'result', id: 1, ok: true, value: { items: [] } },
   { v: 1, t: 'result', id: 'b', ok: false, error: { code: 'no-permission', message: 'needs write' } },
@@ -254,6 +268,7 @@ export const VALUES = [
     used: { id: 'synth:warm-pad', name: 'Warm Pad', kind: 'pad', by: 'kind' } }] }],
   ['#/$defs/value.songs.list', { songs: [{ id: 'song_a1', name: 'Cavern', edited: false }], max: 64 }],
   ['#/$defs/value.songs.read', { id: 'song_a1', name: 'Cavern', edited: true, song: SONG }],
+  ['#/$defs/value.soundPack.get', { state: 'getting' }],
   ['#/$defs/value.instruments.find', { instruments: [{ id: 'synth:warm-pad', name: 'Warm Pad', kind: 'pad',
     pack: 'Worship Rig' }], more: false }],
   ['#/$defs/value.settings.migrate', { values: { seconds: 120 } }],

@@ -8,6 +8,7 @@
 //   rigp sign <dir> --key <private.pem>          write SIGNATURE.json (spec section 16)
 //   rigp verify <dir | plugin.zip>               SIGNATURE.json: every file's hash, and the signature
 //   rigp pack <dir> [-o out.zip]                 a deterministic zip (stored, not compressed)
+//   rigp sounds pack|check ...                   the sampled sounds that come with a plugin (spec section 9.12)
 //   rigp catalogue add|revoke|sign|verify ...    the signed plugin catalogue (spec section 19)
 //   rigp keygen <out-dir> <key-id>               a new Ed25519 key pair, for a key rotation
 //
@@ -16,7 +17,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as edSign,
   verify as edVerify } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
-import { lstatSync, readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, renameSync,
+import { lstatSync, readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, realpathSync, renameSync,
   statSync } from 'node:fs';
 import { join, resolve, basename, dirname, relative, isAbsolute } from 'node:path';
 import { isIP } from 'node:net';
@@ -217,6 +218,19 @@ export function checkManifest(m) {
         warnings.push(`/sounds/${i}: "${s.id}" has no credit; say who recorded it and under which licence`);
       }
     });
+  }
+
+  if (m.soundPack !== undefined) {
+    // API 1.6 (Rig 2.8, spec/api.md §9.12). (Integrations only: the schema's rule.)
+    if (major === 1 && minor < 6) errors.push('/soundPack: needs "api": "1.6"');
+    const why = m.soundPack.url === undefined ? null : soundPackUrlProblem(m.soundPack.url);
+    if (why) errors.push(`/soundPack/url: ${why}`);
+    if (Array.isArray(m.soundPack.earlier) && m.soundPack.earlier.includes(m.soundPack.files)) {
+      errors.push('/soundPack/earlier: has this version\'s own digest');
+    }
+    if (m.soundPack.url === undefined) {
+      warnings.push('/soundPack: no url: it comes only from the folder beside the plugin\'s own, never by itself');
+    }
   }
 
   const settings = Array.isArray(m.settings) ? m.settings : [];
@@ -432,6 +446,12 @@ export function validate(target, opts = {}) {
   }
   const c = checkManifestAll(manifest);
   errors.push(...c.errors);
+  // Rig's own cap (RigPluginManifest.maxBytes, maxBytes16)
+  const bytes = statSync(manifestPath).size;
+  const roomy = Number(/^1\.(\d+)$/.exec(manifest?.api)?.[1]) >= 6;
+  if (bytes > (roomy ? 192 : 64) << 10) {
+    errors.push(`${MANIFEST}: ${bytes} bytes; Rig takes at most ${roomy ? '192 KiB' : '64 KiB below API 1.6'}`);
+  }
   warnings.push(...c.warnings);
   if (!c.schemaOk) return { ok: false, errors, warnings, notes, manifest };
 
@@ -985,6 +1005,152 @@ export function pack(dir, out, opts = {}) {
 
 // ---- catalogue ----
 
+// ---- the sampled sounds that come with a plugin (spec section 9.12)
+
+/** Rig's limits (RigPluginPack): the zip, the files in all, how many, one file, and how many digests in `earlier`. */
+export const SOUND_PACK_LIMITS = Object.freeze({ zip: 512 << 20, bytes: 640 << 20, files: 4000, file: 64 << 20, earlier: 64 });
+const SOUND_PACK_NAME = new RegExp(MANIFEST_SCHEMA.$defs.soundPack.properties.name.pattern, 'u');
+const SOUND_EXT = { wav: 'wav', flac: 'flac', m4a: 'm4a', aac: 'aac', mp3: 'mp3', caf: 'caf', aif: 'aiff', aiff: 'aiff' };
+const SOUND_TEXT = ['json', 'md', 'txt'];
+
+/** Why Rig wouldn't download the zip from `url`, or null: a GitHub release asset, and nothing else. */
+function soundPackUrlProblem(url) {
+  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/[^\s/?#]+\/[^\s/?#]+\.zip$/.test(url) ? null
+    : 'must be a release asset, https://github.com/<owner>/<repository>/releases/download/<tag>/<file>.zip';
+}
+
+/** The digest of a pack: SHA-256 of the canonical JSON of {path: sha256 of the file}. Dot files don't count. */
+export function soundPackDigest(files) {
+  return sha256(canonicalJSON(Object.fromEntries([...files].map(([name, data]) => [name, sha256(data)]))));
+}
+
+/**
+ * A folder of sounds, or a zip of one (its only top folder is the pack), and why Rig wouldn't take it.
+ * @param {string} from
+ * @returns {{errors: string[], notes: string[], name: string, files: Map<string, Buffer>, bytes: number, digest: string|null}}
+ */
+export function readSoundPack(from) {
+  const errors = [];
+  const notes = [];
+  const files = new Map();
+  let name = '';
+  const abs = resolve(from);
+  if (!existsSync(abs)) return { errors: [`${from}: not found`], notes, name, files, bytes: 0, digest: null };
+  if (lstatSync(abs).isDirectory()) {
+    name = basename(abs);
+    const l = listFiles(abs);
+    for (const x of l.links) errors.push(`${x}: a link`);
+    errors.push(...l.bad);
+    for (const x of l.skipped) notes.push(`${x}: dot files are left out`);
+    if (!errors.length) for (const f of l.files) files.set(f, readFileSync(join(abs, f)));
+  } else {
+    let entries = [];
+    try {
+      entries = readZip(readFileSync(abs)).filter((e) => !e.name.split('/').some((p) => p.startsWith('.')));
+    } catch (e) {
+      errors.push(`${from}: ${e.message}`);
+    }
+    const tops = new Set(entries.map((e) => (e.name.includes('/') ? e.name.split('/')[0] : '')));
+    if (entries.length && (tops.size !== 1 || tops.has(''))) errors.push(`${from}: one folder at the top, with everything in it`);
+    else for (const e of entries) files.set(e.name.slice(e.name.indexOf('/') + 1), e.data);
+    name = [...tops][0] || '';
+  }
+  const bytes = [...files.values()].reduce((n, b) => n + b.length, 0);
+  const L = SOUND_PACK_LIMITS;
+  if (!errors.length) {
+    if (!SOUND_PACK_NAME.test(name)) errors.push(`the folder's name "${name}": 2 to 64 of A-Z a-z 0-9 space _ . -`);
+    if (files.size > L.files) errors.push(`${files.size} files; Rig takes at most ${L.files}`);
+    if (bytes > L.bytes) errors.push(`${(bytes / 1048576).toFixed(1)} MiB in all; Rig takes at most ${L.bytes >> 20} MiB`);
+    for (const [f, data] of files) {
+      const ext = f.includes('.') ? f.split('.').pop().toLowerCase() : '';
+      const parts = f.toLowerCase().split('/');
+      if (!REL_PATH.test(f) || f.length > REL_PATH_MAX) errors.push(`${f}: a name Rig doesn't take (section 4.3)`);
+      else if (parts[0] === 'songs' || f.toLowerCase() === 'pack.json') {
+        errors.push(`${f}: that makes it a patch pack; a plugin makes its songs with songs.make`);
+      } else if (data.length > L.file) errors.push(`${f}: over ${L.file >> 20} MiB`);
+      else if (Object.hasOwn(SOUND_EXT, ext)) {
+        const is = sniffSound(data);
+        if (is !== SOUND_EXT[ext] && !(ext === 'aac' && is === 'm4a')) errors.push(`${f}: not a${ext === 'aiff' ? 'n' : ''} ${ext} recording`);
+      } else if (!SOUND_TEXT.includes(ext)) errors.push(`${f}: only recordings and .json, .md and .txt`);
+    }
+    errors.push(...caseClashes([...files.keys()]));
+    let list = null;
+    try {
+      list = JSON.parse(files.get(MANIFEST)?.toString('utf8') ?? 'null');
+    } catch { /* said below */ }
+    if (!list || !Array.isArray(list.instruments) || !list.instruments.length) {
+      errors.push(`${MANIFEST}: must list its "instruments" (spec/permissions.md, samples)`);
+    }
+  }
+  return { errors, notes, name, files, bytes, digest: errors.length ? null : soundPackDigest(files) };
+}
+
+/**
+ * Pack a folder of sampled instruments for the plugin's `soundPack` block.
+ * @param {string} dir
+ * @param {{version: string, out?: string, url?: string, earlier?: string[]}} opts earlier: digests, or the folders or zips
+ *   of the versions before (the last one named is the latest)
+ * @returns {{ok: boolean, errors: string[], notes: string[], out?: string, soundPack?: object}}
+ */
+export function packSounds(dir, { version, out, url, earlier = [] }) {
+  const p = readSoundPack(dir);
+  const { errors, notes } = p;
+  if (!fieldCheck('semver')(version || '').valid) errors.push('--version: the sounds\' own version, semver');
+  if (url !== undefined && soundPackUrlProblem(url)) errors.push(`--url ${soundPackUrlProblem(url)}`);
+  const before = [];
+  for (const e of earlier) {
+    if (/^[0-9a-f]{64}$/.test(e)) {
+      before.push(e);
+      continue;
+    }
+    // an old pack may be one Rig wouldn't take now (it had songs): only its digest counts
+    const o = readSoundPack(e);
+    if (!o.files.size) {
+      errors.push(...o.errors);
+      continue;
+    }
+    before.push(soundPackDigest(o.files));
+    if (errors.length) continue;
+    const moved = [...new Set([...p.files.keys(), ...o.files.keys()])]
+      .filter((f) => !p.files.has(f) || !o.files.has(f) || !p.files.get(f).equals(o.files.get(f)));
+    if (moved.length && moved.every((f) => SOUND_TEXT.includes(f.split('.').pop().toLowerCase()))) {
+      notes.push(`${e}: only ${moved.join(', ')} differs. Everybody would download the sounds again for that`);
+    }
+  }
+  const list = [...new Set(before)].filter((d) => d !== p.digest);
+  if (before.length !== list.length && before.includes(p.digest)) notes.push('these are the same files as one of --earlier: keep that version');
+  if (list.length > SOUND_PACK_LIMITS.earlier) errors.push(`--earlier: at most ${SOUND_PACK_LIMITS.earlier}`);
+  if (errors.length) return { ok: false, errors, notes };
+  const zip = zipStored([...p.files].map(([f, data]) => ({ name: `${p.name}/${f}`, data })));
+  if (zip.length > SOUND_PACK_LIMITS.zip) return { ok: false, errors: [`the zip is over ${SOUND_PACK_LIMITS.zip >> 20} MiB`], notes };
+  // no spaces: GitHub would rename the asset
+  const target = resolve(out || `${p.name.replace(/ /g, '-')}-${version}.zip`);
+  writeFileSync(target, zip);
+  return { ok: true, errors, notes, out: target, soundPack: { name: p.name, version, files: p.digest, bytes: p.bytes,
+    ...(list.length ? { earlier: list } : {}), ...(url ? { url } : {}), sha256: sha256(zip), size: zip.length } };
+}
+
+/** Is `sounds` (a folder or a zip) what the plugin in `dir` names? */
+export function checkSounds(dir, sounds, opts = {}) {
+  const v = validate(dir, opts);
+  if (!v.manifest || !v.ok) return { ok: false, errors: v.errors, notes: [] };
+  const s = v.manifest.soundPack;
+  if (!s) return { ok: false, errors: ['the manifest has no soundPack'], notes: [] };
+  const p = readSoundPack(sounds);
+  const { errors, notes } = p;
+  if (!errors.length) {
+    if (p.name !== s.name) errors.push(`/soundPack/name: ${s.name}, the folder is ${p.name}`);
+    if (p.digest !== s.files) errors.push(`/soundPack/files: these files are ${p.digest}`);
+    if (p.bytes !== s.bytes) errors.push(`/soundPack/bytes: these files are ${p.bytes}`);
+    if (statSync(resolve(sounds)).isFile() && s.url) {
+      const b = readFileSync(resolve(sounds));
+      if (b.length !== s.size) errors.push(`/soundPack/size: this zip is ${b.length}`);
+      if (sha256(b) !== s.sha256) errors.push(`/soundPack/sha256: this zip is ${sha256(b)}`);
+    }
+  }
+  return { ok: !errors.length, errors, notes, soundPack: s };
+}
+
 /** Where Rig 2.1 fetches the catalogue (spec section 19). */
 export const CATALOGUE_URL = 'https://ryanmye.github.io/worship-rig/plugins/index.json';
 const KINDS = ['importer', 'integration', 'content'];
@@ -1123,6 +1289,15 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
 /** The most releases an entry's `newer` may hold (spec section 19). */
 export const MAX_NEWER = 8;
 
+/** Problems with an entry's `soundPack` {name, version, size}: what Rig says comes with it (Rig 2.8, spec §9.12). */
+function packErrors(p, at) {
+  if (p === undefined) return [];
+  const ok = p && typeof p === 'object' && typeof p.name === 'string' && SOUND_PACK_NAME.test(p.name) &&
+    typeof p.version === 'string' && fieldCheck('semver')(p.version).valid && Number.isSafeInteger(p.size) &&
+    p.size >= 1 && p.size <= SOUND_PACK_LIMITS.zip;
+  return ok ? [] : [`${at}.soundPack: must be {name, version, size}`];
+}
+
 /** Problems with the fields each release has of its own: an entry's, or one of its `newer`. */
 function releaseErrors(e, at) {
   const errors = [];
@@ -1146,6 +1321,7 @@ function releaseErrors(e, at) {
     !e.permissionsSummary.every((s) => typeof s === 'string'))) {
     errors.push(`${at}.permissionsSummary: must be an array of strings`);
   }
+  errors.push(...packErrors(e.soundPack, at));
   return errors;
 }
 
@@ -1334,6 +1510,10 @@ export function catalogueAdd(indexPath, opts) {
   if (!url.endsWith(`/${fileName}`)) return { ok: false, errors: [`--url must end in /${fileName}`], notes: [] };
   const entry = { id: m.id, name: m.name, version: m.version, minRig: m.minRig, description: m.description || '',
     kind: m.kind, zip: { url, sha256: sha256(buf), size: buf.length } };
+  if (m.soundPack) {
+    if (!m.soundPack.url) return { ok: false, errors: ['its soundPack has no url: nobody would get its sounds'], notes: [] };
+    entry.soundPack = { name: m.soundPack.name, version: m.soundPack.version, size: m.soundPack.size };
+  }
   const lines = summary === undefined ? summarizePermissions(m) : summary;
   if (lines) entry.permissionsSummary = lines;
   return updateCatalogue(indexPath, opts, (cat) => {
@@ -1453,6 +1633,8 @@ function usage() {
     '       rigp sign <dir> --key <private.pem> [--key-id rig-2026-a]',
     '       rigp verify <dir | plugin.zip>',
     '       rigp pack <dir> [-o out.zip]',
+    '       rigp sounds pack <folder> --version <v> [--url <https://github.com/…zip>] [--earlier <digest | folder | zip>]... [-o out.zip]',
+    '       rigp sounds check <dir> <folder | zip>',
     '       rigp catalogue add    --index <index.json> --key <pem> --zip <plugin.zip> --url <https://…/id-ver.zip>',
     '                             [--summary <line>]... [--no-summary]',
     '       rigp catalogue revoke --index <index.json> --key <pem> --id <plugin id> --version <v> [--version <v>]...',
@@ -1465,7 +1647,7 @@ function usage() {
 }
 
 const FLAGS = { '--key': 1, '--key-id': 1, '--trust': 'many', '-o': 1, '--index': 1, '--zip': 1, '--url': 1,
-  '--summary': 'many', '--no-summary': 0, '--id': 1, '--version': 'many' };
+  '--summary': 'many', '--no-summary': 0, '--id': 1, '--version': 'many', '--earlier': 'many' };
 
 function parseArgs(args) {
   const pos = [];
@@ -1560,6 +1742,27 @@ export function main(argv, io = console) {
     }
     return r.ok ? 0 : 1;
   }
+  if (cmd === 'sounds') {
+    const [sub, dir, from] = pos;
+    if (sub === 'pack' && pos.length === 2 && (opt['--version'] || []).length === 1 &&
+      allowed('--version', '--url', '--earlier', '-o')) {
+      const r = packSounds(dir, { version: opt['--version'][0], out: opt['-o'], url: opt['--url'], earlier: opt['--earlier'] });
+      report(r);
+      if (r.ok) {
+        io.log(`ok      ${r.out}`);
+        io.log(`"soundPack": ${JSON.stringify(r.soundPack, null, 2)}`);
+        if (!r.soundPack.url) io.log('note    once you know the asset\'s address, add "url"');
+      }
+      return r.ok ? 0 : 1;
+    }
+    if (sub === 'check' && pos.length === 3 && allowed()) {
+      const r = checkSounds(dir, from, { keys });
+      report(r);
+      if (r.ok) io.log(`ok      ${r.soundPack.name} ${r.soundPack.version} is what the plugin names`);
+      return r.ok ? 0 : 1;
+    }
+    return bad();
+  }
   if (cmd === 'keygen') {
     if (pos.length !== 2 || !allowed()) return bad();
     const r = keygen(pos[0], pos[1]);
@@ -1618,6 +1821,7 @@ export function main(argv, io = console) {
   return bad();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// realpath: run through a link it would do nothing, and say nothing
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   process.exitCode = main(process.argv.slice(2));
 }
