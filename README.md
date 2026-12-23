@@ -1,7 +1,7 @@
 # Worship Rig plugin SDK
 
 The plugin API for [Worship Rig](https://github.com/ryanmye/worship-rig): the spec, its JSON schemas, a JavaScript
-SDK and `rigp`, a command-line tool. API **1.5**. MIT licensed.
+SDK and `rigp`, a command-line tool. API **1.6**. MIT licensed.
 
 Plugins run as sandboxed JavaScript inside Rig, one hidden WebKit view each, and talk to Rig in JSON over a message
 channel. Each asks for its permissions up front, and Rig shows them before it enables anything.
@@ -20,6 +20,8 @@ channel. Each asks for its permissions up front, and Rig shows them before it en
   itself (`spec/api.md` §9.8); and the `sounds` permission: it may play recordings, its own and ones the user adds (§9.9). Plugins written for API 1.0 or 1.1 run unchanged.
 - **Rig 2.4** (API 1.3) adds `fade` to a played note (it rises from silence over up to 8 s) and `play.level` (a plugin
   swells and thins its own notes) (`spec/api.md` §9.5). Older plugins run unchanged.
+- **Rig 2.8** (API 1.6): a plugin can bring its own sampled sounds into My Samples (`soundPack`, `spec/api.md` §9.12), up to 320 `sounds`, 48 options in a choice, and `halfMemory` / `reach` for songs that need less
+  memory.
 - **Rig 2.6** (API 1.5): `mini: true` on up to four panel items puts them on the card the menu-bar popover shows while the
   plugin plays (`spec/api.md` §9.6). Without it Rig picks them.
 - **Rig 2.5** (API 1.4) adds the `songs` permission: a plugin describes a song in plain JSON, and Rig makes it in the user's
@@ -33,7 +35,7 @@ spec/permissions.md          what each permission allows, and how Rig words it
 spec/*.schema.json           manifest and message schemas (JSON Schema 2020-12)
 sdk/js/rig-plugin.js         the SDK: one ES module, no dependencies; copy it into your plugin
 sdk/js/rig-window.js         for the page of a plugin's own window (API 1.2)
-tools/rigp.mjs               validate | sign | verify | pack | catalogue | keygen (Node 22, no dependencies)
+tools/rigp.mjs               validate | sign | verify | pack | sounds | catalogue | keygen (Node 22, no dependencies)
 tools/release-plugin.sh      sign, pack, publish and list one plugin (for the catalogue's owner)
 examples/hello-importer/     a minimal importer plugin
 examples/hello-play/         a minimal `play` plugin (API 1.1): a pedal plays a broken chord in the song's key
@@ -78,6 +80,9 @@ node tools/rigp.mjs validate <dir | manifest.json>   # schema, the rules a schem
 node tools/rigp.mjs pack <dir> [-o out.zip]          # a deterministic zip, files at its root; prints sha256 and size
 node tools/rigp.mjs verify <dir | plugin.zip>        # SIGNATURE.json: every hash, no unlisted file, the signature
 node tools/rigp.mjs catalogue verify <index.json>    # a catalogue's shape and signature
+node tools/rigp.mjs sounds pack <folder> --version <v> [--url <zip's address>] [--earlier <digest | folder | zip>]... [-o out.zip]
+                                                     # sampled sounds for a plugin: the zip, and its "soundPack" block
+node tools/rigp.mjs sounds check <dir> <folder | zip> # are these the sounds the plugin names?
 ```
 
 `verify` checks signatures against the two public keys Rig pins (§16). `--trust <id>=<base64 key>` adds a key for

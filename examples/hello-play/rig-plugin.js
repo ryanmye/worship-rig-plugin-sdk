@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ryan Ye
 //
-// rig-plugin.js: the Worship Rig plugin SDK, API 1.5 (older plugins work unchanged). One ES module, zero dependencies.
+// rig-plugin.js: the Worship Rig plugin SDK, API 1.6 (older plugins work unchanged). One ES module, zero dependencies.
 //
 // It wraps the message channel described in spec/api.md: request/response calls with ids and timeouts, events,
 // typed errors (RigError), settings access, ping/pong, and the stop/bye handshake. It runs inside Rig's hidden
@@ -49,9 +49,11 @@
 
 // API 1.5 (Rig 2.6): `mini: true` on up to four panel items puts them on the menu-bar popover's card while the plugin
 // plays (spec/api.md §9.6); with "api": "1.5" in the manifest and `api: '1.5'` here.
+// API 1.6 (Rig 2.8): up to 320 `sounds` and 48 options in a choice; a song's `halfMemory` and a place's `reach`, for songs
+// that need less memory (spec/api.md §9.10); sampled sounds that come with the plugin, the manifest's `soundPack` (§9.12); with "api": "1.6" in the manifest and `api: '1.6'` here.
 
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.5';
+export const API_VERSION = '1.6';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
  * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`)
@@ -104,6 +106,7 @@ export const METHODS = Object.freeze({
   'play.level': 'plugin',
   'play.spots': 'plugin',
   'surround.set': 'plugin',
+  'soundPack.get': 'plugin',
   'window.open': 'plugin',
   'window.close': 'plugin',
   'window.send': 'plugin',
@@ -126,7 +129,7 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
   'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player',
   'window.opened', 'window.closed', 'window.message', 'sounds.changed', 'sounds.ended', 'sounds.stopped',
-  'surround.changed']);
+  'surround.changed', 'soundPack.changed', 'instruments.changed']);
 
 /** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
  * per-call ones before sending, so a mistake fails fast without a round trip. */
@@ -356,13 +359,14 @@ export function checkSong(song) {
   const bad = (message, code = 'invalid') => ({ code, message });
   if (!isPlainObject(song)) return bad('song: an object');
   for (const k of Object.keys(song)) {
-    if (!['key', 'tempo', 'volume', 'notes', 'places', 'fx'].includes(k)) return bad(`song: unknown field ${k}`);
+    if (!['key', 'tempo', 'volume', 'notes', 'halfMemory', 'places', 'fx'].includes(k)) return bad(`song: unknown field ${k}`);
   }
   if (song.key !== undefined && !(typeof song.key === 'string' && SETLIST_KEY_RE.test(song.key))) {
     return bad('song.key: a key name like G, Bb or F#m');
   }
   if (song.tempo !== undefined && song.tempo !== null && !isNumber(song.tempo)) return bad('song.tempo: a number');
   if (song.volume !== undefined && !isNumber(song.volume)) return bad('song.volume: a number');
+  if (song.halfMemory !== undefined && typeof song.halfMemory !== 'boolean') return bad('song.halfMemory: true or false');
   if (song.notes !== undefined) {
     if (typeof song.notes !== 'string') return bad('song.notes: text');
     if (song.notes.length > L.notesMax) return bad(`song.notes: at most ${L.notesMax} characters`, 'too-large');
@@ -372,7 +376,7 @@ export function checkSong(song) {
   for (let i = 0; i < song.places.length; i++) {
     const at = `places[${i}]`;
     if (!isPlainObject(song.places[i])) return bad(`${at}: an object`);
-    const { instrument, empty, muted, range, fixedVelocity, params, ...rows } = song.places[i];
+    const { instrument, empty, muted, range, reach, fixedVelocity, params, ...rows } = song.places[i];
     if (!Array.isArray(instrument) || !instrument.length) return bad(`${at}.instrument: a list of wishes`);
     if (instrument.length > L.wishes) return bad(`${at}.instrument: at most ${L.wishes} wishes`, 'too-large');
     for (const [j, w] of instrument.entries()) {
@@ -391,6 +395,8 @@ export function checkSong(song) {
     if (range !== undefined && !(Array.isArray(range) && range.length === 2 && range.every(isNumber))) {
       return bad(`${at}.range: [low, high]`);
     }
+    if (reach !== undefined && !(Array.isArray(reach) && reach.length === 2
+      && reach.every((k) => Number.isInteger(k) && k >= 0 && k <= 127))) return bad(`${at}.reach: [low, high], whole keys 0-127`);
     if (fixedVelocity !== undefined && !isNumber(fixedVelocity)) return bad(`${at}.fixedVelocity: a number`);
     if (params !== undefined) {
       if (!isPlainObject(params)) return bad(`${at}.params: an object`);
@@ -601,7 +607,7 @@ export const PANEL_LIMITS = Object.freeze({
   miniItems: 4,     // API 1.5: items with mini: true
   idChars: 32,      // an id: 1–32 of a-z 0-9 _ -
   optionsMin: 2,    // a choice's options
-  optionsMax: 24,
+  optionsMax: 48,   // 24 below API 1.6: Rig refuses more from an older one
   optionValueChars: 64,
   // Rig cuts longer strings with "…" (not refused): characters
   label: 40,
@@ -1072,6 +1078,22 @@ export class RigPlugin {
   }
 
   /**
+   * API 1.6 `soundPack` (spec/api.md §9.12; for a plugin whose manifest names one): the sampled sounds that come with it.
+   *   state            what was there at the welcome: 'ready', 'getting', 'missing', 'old', 'changed'; undefined before
+   *                    start(), and on a Rig before 2.8
+   *   get()            → {state}   fetch them, as "Get its sounds" in Settings does: only within 2 s of the user's input on your
+   *                    panel or window (`refused`). A folder the user changed stays ('changed')
+   *   onChanged(fn)    → unsubscribe; fn(state) when it changes
+   */
+  get soundPack() {
+    return {
+      state: this._welcome?.soundPack?.state,
+      get: () => this.call('soundPack.get', {}),
+      onChanged: (fn) => this.on('soundPack.changed', (m) => fn(isPlainObject(m) ? m.state : undefined)),
+    };
+  }
+
+  /**
    * API 1.1 `setlist` (spec/api.md §9.7; needs the `setlist` permission and `api: '1.1'`). Builds a setlist from
    * library songs and sets those songs' keys; Rig never touches a setlist the user made.
    *   set({name, items, hands?}) → {id, created, songs, keys}   checked here first (invalid / too-large)
@@ -1133,7 +1155,10 @@ export class RigPlugin {
     };
   }
 
-  /** The welcome message: {api, rig, grants, settings, limits}; null before start() resolves. */
+  /**
+   * The welcome message: {api, rig, grants, settings, limits}; null before start() resolves. With a `soundPack` in the
+   * manifest (API 1.6) also soundPack: {state, version}, then on('soundPack.changed') (spec/api.md §9.12).
+   */
   get welcome() {
     return this._welcome;
   }
@@ -1590,7 +1615,7 @@ export class RigPlugin {
     }
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
     this._welcome = Object.freeze({ api: m.api, rig: m.rig, grants: obj(m.grants), settings: obj(m.settings),
-      limits: obj(m.limits) });
+      limits: obj(m.limits), ...(m.soundPack ? { soundPack: obj(m.soundPack) } : {}) });
     this._settings = obj(m.settings);
     this._state = 'running';
     waiter.resolve(this._welcome);

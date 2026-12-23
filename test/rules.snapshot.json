@@ -257,7 +257,7 @@
   "#/$defs/windowBlock/properties/minHeight/exclusiveMinimum": 0,
   "#/$defs/soundList/type": "array",
   "#/$defs/soundList/minItems": 1,
-  "#/$defs/soundList/maxItems": 64,
+  "#/$defs/soundList/maxItems": 320,
   "#/$defs/sound/type": "object",
   "#/$defs/sound/required/id": true,
   "#/$defs/sound/required/file": true,
@@ -274,12 +274,45 @@
   "#/$defs/sound/properties/gain/maximum": 1,
   "#/$defs/sound/properties/credit/minLength": 1,
   "#/$defs/sound/properties/credit/maxLength": 200,
+  "#/$defs/soundPack/type": "object",
+  "#/$defs/soundPack/required/name": true,
+  "#/$defs/soundPack/required/version": true,
+  "#/$defs/soundPack/required/files": true,
+  "#/$defs/soundPack/required/bytes": true,
+  "#/$defs/soundPack/dependentRequired/url": [
+   "sha256",
+   "size"
+  ],
+  "#/$defs/soundPack/dependentRequired/sha256": [
+   "url"
+  ],
+  "#/$defs/soundPack/dependentRequired/size": [
+   "url"
+  ],
+  "#/$defs/soundPack/additionalProperties": false,
+  "#/$defs/soundPack/properties/name/type": "string",
+  "#/$defs/soundPack/properties/name/pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,62}[A-Za-z0-9]$",
+  "#/$defs/soundPack/properties/bytes/type": "integer",
+  "#/$defs/soundPack/properties/bytes/minimum": 1,
+  "#/$defs/soundPack/properties/bytes/maximum": 671088640,
+  "#/$defs/soundPack/properties/earlier/type": "array",
+  "#/$defs/soundPack/properties/earlier/maxItems": 64,
+  "#/$defs/soundPack/properties/earlier/uniqueItems": true,
+  "#/$defs/soundPack/properties/url/type": "string",
+  "#/$defs/soundPack/properties/url/pattern": "^https://[^\\s/@]+/[^\\s]+\\.zip$",
+  "#/$defs/soundPack/properties/url/maxLength": 2048,
+  "#/$defs/soundPack/properties/size/type": "integer",
+  "#/$defs/soundPack/properties/size/minimum": 1,
+  "#/$defs/soundPack/properties/size/maximum": 536870912,
+  "#/$defs/sha256/type": "string",
+  "#/$defs/sha256/pattern": "^[0-9a-f]{64}$",
   "#/allOf/0/then/required/entry": true,
   "#/allOf/0/then/required/importer": true,
   "#/allOf/0/then/properties/integration": false,
   "#/allOf/0/then/properties/content": false,
   "#/allOf/0/then/properties/window": false,
   "#/allOf/0/then/properties/sounds": false,
+  "#/allOf/0/then/properties/soundPack": false,
   "#/allOf/1/then/required/entry": true,
   "#/allOf/1/then/required/integration": true,
   "#/allOf/1/then/properties/importer": false,
@@ -293,7 +326,8 @@
   "#/allOf/2/then/properties/integration": false,
   "#/allOf/2/then/properties/panel": false,
   "#/allOf/2/then/properties/window": false,
-  "#/allOf/2/then/properties/sounds": false
+  "#/allOf/2/then/properties/sounds": false,
+  "#/allOf/2/then/properties/soundPack": false
  },
  "messages": {
   "#/type": "object",
@@ -372,7 +406,8 @@
    "songs.remove",
    "instruments.find",
    "play.spots",
-   "surround.set"
+   "surround.set",
+   "soundPack.get"
   ],
   "#/$defs/fromHost/allOf/1/properties/t/enum": [
    "welcome",
@@ -569,7 +604,8 @@
    "songs.remove",
    "instruments.find",
    "play.spots",
-   "surround.set"
+   "surround.set",
+   "soundPack.get"
   ],
   "#/$defs/call/properties/args/type": "object",
   "#/$defs/call/allOf/0/then/required/args": true,
@@ -640,7 +676,9 @@
      "sounds.changed",
      "sounds.ended",
      "sounds.stopped",
-     "surround.changed"
+     "surround.changed",
+     "soundPack.changed",
+     "instruments.changed"
     ]
    },
    {
@@ -666,7 +704,9 @@
    "sounds.changed",
    "sounds.ended",
    "sounds.stopped",
-   "surround.changed"
+   "surround.changed",
+   "soundPack.changed",
+   "instruments.changed"
   ],
   "#/$defs/event/properties/name/anyOf/1/type": "string",
   "#/$defs/event/properties/name/anyOf/1/pattern": "^state\\.(song|setlist|snapshot|transport|lock|library\\.index|library\\.charts)$",
@@ -685,6 +725,7 @@
   "#/$defs/event/allOf/11/then/required/data": true,
   "#/$defs/event/allOf/12/then/required/data": true,
   "#/$defs/event/allOf/13/then/required/data": true,
+  "#/$defs/event/allOf/14/then/required/data": true,
   "#/$defs/status/type": "object",
   "#/$defs/status/required/state": true,
   "#/$defs/status/properties/text/maxLength": 80,
@@ -852,7 +893,7 @@
   "#/$defs/panelItem.choice/properties/label/type": "string",
   "#/$defs/panelItem.choice/properties/options/type": "array",
   "#/$defs/panelItem.choice/properties/options/minItems": 2,
-  "#/$defs/panelItem.choice/properties/options/maxItems": 24,
+  "#/$defs/panelItem.choice/properties/options/maxItems": 48,
   "#/$defs/panelItem.choice/properties/value/type": [
    "string",
    "number",
@@ -1275,6 +1316,7 @@
   "#/$defs/song/properties/volume/type": "number",
   "#/$defs/song/properties/notes/type": "string",
   "#/$defs/song/properties/notes/maxLength": 2000,
+  "#/$defs/song/properties/halfMemory/type": "boolean",
   "#/$defs/song/properties/places/type": "array",
   "#/$defs/song/properties/places/minItems": 1,
   "#/$defs/song/properties/places/maxItems": 16,
@@ -1290,6 +1332,12 @@
   "#/$defs/songPlace/properties/range/minItems": 2,
   "#/$defs/songPlace/properties/range/maxItems": 2,
   "#/$defs/songPlace/properties/range/items/type": "number",
+  "#/$defs/songPlace/properties/reach/type": "array",
+  "#/$defs/songPlace/properties/reach/minItems": 2,
+  "#/$defs/songPlace/properties/reach/maxItems": 2,
+  "#/$defs/songPlace/properties/reach/items/type": "integer",
+  "#/$defs/songPlace/properties/reach/items/minimum": 0,
+  "#/$defs/songPlace/properties/reach/items/maximum": 127,
   "#/$defs/songPlace/properties/fixedVelocity/type": "number",
   "#/$defs/songPlace/properties/params/type": "object",
   "#/$defs/songPlace/properties/params/maxProperties": 64,
@@ -1615,6 +1663,14 @@
   ],
   "#/$defs/data.surround.changed/type": "object",
   "#/$defs/data.surround.changed/required/mode": true,
-  "#/$defs/data.surround.changed/properties/mode/type": "string"
+  "#/$defs/data.surround.changed/properties/mode/type": "string",
+  "#/$defs/data.soundPack.changed/type": "object",
+  "#/$defs/data.soundPack.changed/required/state": true,
+  "#/$defs/data.soundPack.changed/required/version": true,
+  "#/$defs/data.soundPack.changed/properties/state/type": "string",
+  "#/$defs/data.soundPack.changed/properties/version/type": "string",
+  "#/$defs/value.soundPack.get/type": "object",
+  "#/$defs/value.soundPack.get/required/state": true,
+  "#/$defs/value.soundPack.get/properties/state/type": "string"
  }
 }

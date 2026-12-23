@@ -348,6 +348,61 @@ test('catalogue: add, update, revoke, seq goes up, verify', () => {
   assert.match(catalogueSign(index, { ...opts, key: B.pem, keyId: A.keyId }).errors.join(), /this key is not test-a/);
 });
 
+test('catalogue: a zip over 72 MiB goes in large, for Rig 2.8 and later, beside a smaller release', () => {
+  const index = join(tmp(), 'index.json');
+  const opts = { key: A.pem, keyId: A.keyId, ...KEYS };
+  const read = () => JSON.parse(readFileSync(index, 'utf8'));
+  const id = 'org.example.moods';
+  /** A signed zip of `mib` MiB of sounds. */
+  const make = (version, minRig, mib) => {
+    const sounds = [{ id: 'rain', file: 'sounds/rain.wav', label: 'Rain', credit: 'x' },
+      { id: 'sea', file: 'sounds/sea.wav', label: 'Sea', credit: 'x' }];
+    const m = { api: minRig === '2.8.0' ? '1.6' : '1.2', id, name: 'Moods', version, minRig, author: 'x', kind: 'integration',
+      entry: 'main.js', license: 'MIT', permissions: { sounds: true }, integration: {}, sounds };
+    const d = plugin(m);
+    mkdirSync(join(d, 'sounds'), { recursive: true });
+    for (const s of sounds) {
+      const b = Buffer.alloc((mib << 20) / 2);
+      for (let i = 0, x = 1; i + 4 <= b.length; i += 4) b.writeUInt32LE(x = (x * 1664525 + 1013904223) >>> 0, i); // no zip makes it smaller
+      b.write('RIFF1234WAVE', 0, 'latin1');
+      writeFileSync(join(d, s.file), b);
+    }
+    assert.deepEqual(signA(d).errors, []);
+    const out = join(tmp(), `${id}-${version}.zip`);
+    assert.equal(pack(d, out, KEYS).ok, true);
+    return { m, zip: out };
+  };
+  const add = ({ m, zip }) => catalogueAdd(index, { ...opts, zip, url: URL_OF(m) });
+  const big = make('2.0.0', '2.8.0', 80);
+  assert.match(add(big).errors.join(), /needs a release of org\.example\.moods of at most 72 MiB beside it/);
+  assert.match(add(make('1.9.0', '2.7.0', 80)).errors.join(), /a larger one needs "minRig": "2\.8\.0" \(it says 2\.7\.0\)/);
+  assert.equal(existsSync(index), false);
+  assert.deepEqual(add(make('1.0.0', '2.3.0', 1)).errors, []);
+  assert.deepEqual(add(make('1.2.0', '2.5.0', 1)).errors, []);
+  assert.deepEqual(add(big).errors, []);
+  let e = read().plugins[0];
+  assert.deepEqual([e.version, e.newer.map((x) => x.version), e.large.map((x) => x.version)], ['1.0.0', ['1.2.0'], ['2.0.0']]);
+  if (process.env.KEEP_CATALOGUE) writeFileSync(process.env.KEEP_CATALOGUE, readFileSync(index));
+  assert.ok(e.large[0].zip.size > 72 << 20);
+  assert.deepEqual(catalogueErrors(read(), KEYS), []);
+  // the wrong list, or a Rig that doesn't read it
+  for (const [change, why] of [[(x) => { x.newer.push(x.large.pop()); }, /newer\[1\]\.zip\.size: over 72 MiB/],
+    [(x) => { x.large[0].minRig = '2.7.0'; }, /only Worship Rig 2\.8\.0 and later read `large`/],
+    [(x) => { x.large[0].zip.size = 161 << 20; }, /large\[0\]\.zip\.size: over 160 MiB/],
+    [(x) => { x.large[0].version = '1.1.0'; }, /must be above/]]) {
+    const cat = read();
+    change(cat.plugins[0]);
+    assert.match(catalogueErrors(cat, KEYS).join(), why);
+  }
+  // a smaller one for the same Rig takes its place; without the small ones it can't stay
+  assert.deepEqual(add(make('2.1.0', '2.8.0', 1)).errors, []);
+  e = read().plugins[0];
+  assert.deepEqual([e.newer.map((x) => x.version), 'large' in e], [['1.2.0', '2.1.0'], false]);
+  assert.deepEqual(add(make('2.2.0', '2.8.0', 80)).errors, []);
+  assert.deepEqual(catalogueRevoke(index, { ...opts, id, versions: ['1.0.0', '1.2.0'] }).errors, []);
+  assert.deepEqual(read().plugins, []);
+});
+
 test('catalogue: releases for later Rigs go in newer; the entry stays what Rig 2.1 reads', () => {
   const index = join(tmp(), 'index.json');
   const opts = { key: A.pem, keyId: A.keyId, ...KEYS };
