@@ -51,9 +51,12 @@
 // plays (spec/api.md §9.6); with "api": "1.5" in the manifest and `api: '1.5'` here.
 // API 1.6 (Rig 2.8): up to 320 `sounds` and 48 options in a choice; a song's `halfMemory` and a place's `reach`, for songs
 // that need less memory (spec/api.md §9.10); sampled sounds that come with the plugin, the manifest's `soundPack` (§9.12); with "api": "1.6" in the manifest and `api: '1.6'` here.
+// API 1.7 (Rig 2.9): `keys`, the notes the player plays (spec/api.md §9.13); play.start's `away` and play.level's `room` (§9.5);
+// with "api": "1.7" and the `keys` permission in the manifest and `api: '1.7'` here,
+//   rig.keys.onNotes(({ now, playing, notes }) => …);  rig.keys.onForget(() => …);  await rig.keys.listen(true);
 
 /** The API version this SDK speaks (the newest minor it knows). */
-export const API_VERSION = '1.6';
+export const API_VERSION = '1.7';
 /**
  * The `api` a plugin says in hello when it doesn't pass one: 1.0, so a 1.0 manifest keeps working with this SDK.
  * A plugin whose manifest says "1.1" (to use `play`, `panel` or `setlist`) or "1.2" (`window`, `sounds`)
@@ -105,6 +108,7 @@ export const METHODS = Object.freeze({
   'play.stop': 'plugin',
   'play.level': 'plugin',
   'play.spots': 'plugin',
+  'keys.listen': 'plugin',
   'surround.set': 'plugin',
   'soundPack.get': 'plugin',
   'window.open': 'plugin',
@@ -129,7 +133,8 @@ export const EVENTS = Object.freeze(['settings.changed', 'system.sleep', 'system
   'net.ws.message', 'net.ws.closed', 'state.song', 'state.setlist', 'state.snapshot', 'state.transport',
   'state.lock', 'state.library.index', 'state.library.charts', 'play.stopped', 'play.released', 'play.player',
   'window.opened', 'window.closed', 'window.message', 'sounds.changed', 'sounds.ended', 'sounds.stopped',
-  'surround.changed', 'soundPack.changed', 'instruments.changed']);
+  'surround.changed', 'soundPack.changed', 'instruments.changed',
+  'keys.notes', 'keys.forget']);
 
 /** API 1.1 `play`: Rig's caps on a plugin's notes (spec/api.md §9.5). Rig enforces them; the SDK checks the
  * per-call ones before sending, so a mistake fails fast without a round trip. */
@@ -137,6 +142,7 @@ export const PLAY_CAPS = Object.freeze({
   eventsPerCall: 64, notesPerSecond: 12, maxSounding: 16, velMax: 96, aheadSec: 10, lateSec: 1, durMin: 0.05,
   durMax: 60, noteMin: 21, noteMax: 108, pendingMax: 256, placeMax: 15, fadeMax: 8,
   levelMax: 1.5, levelSecMin: 0.05, levelSecMax: 60, cutMin: 1000, cutMax: 20000,
+  roomMax: 1, awayMin: 0.1, awayMax: 5,
 });
 
 /** API 1.4: spots and positions (spec/api.md §9.11). */
@@ -242,7 +248,7 @@ export function checkPlayEvents(events, api = API_VERSION) {
 
 /**
  * The checks of `play.level` (API 1.3, spec/api.md §9.5): null when `args` may be sent, else why.
- * @param {*} a {place?, level, secs, cut?}
+ * @param {*} a {place?, level, secs, cut?, room?}
  * @param {string} [api] the plugin's own API version
  * @returns {{code: string, message: string}|null}
  */
@@ -258,6 +264,8 @@ export function checkPlayLevel(a, api = API_VERSION) {
     return bad(`place is a whole number from 0 to ${c.placeMax}`);
   }
   if (a.cut !== undefined && !within(a.cut, c.cutMin, c.cutMax)) return bad(`cut is ${c.cutMin} to ${c.cutMax} Hz`);
+  if (a.room !== undefined && minorOf(api) < 7) return bad('room needs plugin API 1.7 (api: \'1.7\')');
+  if (a.room !== undefined && !within(a.room, 0, c.roomMax)) return bad(`room is 0 to ${c.roomMax}`);
   return null;
 }
 
@@ -1013,10 +1021,12 @@ export class RigPlugin {
   /**
    * API 1.1 `play` (spec/api.md §9.5; needs the `play` permission and `api: '1.1'`). The plugin says which notes
    * when; Rig plays them on the user's instruments, within its caps.
-   *   start()        → {now, caps}   opens a session; times are session seconds from here
+   *   start(o?)      → {now, caps}   opens a session; times are session seconds from here. {away: secs} (API 1.7): once the
+   *                    player plays, or you stop, its notes are gone within so many seconds, whatever their places' release
    *   notes(events)  → {now, queued} [{at, note, vel, dur, place?, fade?}], 1–64 a call (checked here first: invalid /
    *                    too-large). fade (API 1.3, `api: '1.3'`): the note's own fade-in, seconds
-   *   level(args)    → {level}       API 1.3: {place?, level 0–1.5, secs, cut?} moves the level of your own notes
+   *   level(args)    → {level}       API 1.3: {place?, level 0–1.5, secs, cut?} moves the level of your own notes; room (API
+   *                    1.7, when caps.room): how much more of them goes to the song's Room, 0–1
    *   spots(list, secs?) → {spots}   API 1.4: [{id, az, el?, dist?, width?}]: named places round the listener for a
    *                    note's `spot`; one that is there already moves, over secs (§9.11)
    *   stop()         → null          releases every note the session started
@@ -1030,7 +1040,13 @@ export class RigPlugin {
       return v;
     };
     return {
-      start: () => this.call('play.start').then(mark),
+      start: ({ away } = {}) => {
+        const c = PLAY_CAPS;
+        if (away !== undefined && (minorOf(this.api) < 7 || typeof away !== 'number' || !(away >= c.awayMin && away <= c.awayMax))) {
+          return Promise.reject(new RigError('invalid', `play.start: away is ${c.awayMin} to ${c.awayMax} seconds (API 1.7)`));
+        }
+        return this.call('play.start', away === undefined ? {} : { away }).then(mark);
+      },
       notes: (events) => {
         const bad = checkPlayEvents(events, this.api);
         if (bad) return Promise.reject(new RigError(bad.code, `play.notes: ${bad.message}`));
@@ -1058,6 +1074,23 @@ export class RigPlugin {
         }));
         return () => offs.forEach((off) => off());
       },
+    };
+  }
+
+  /**
+   * API 1.7 `keys` (spec/api.md §9.13; needs the `keys` permission, not together with `net`, and `api: '1.7'`): the notes the
+   * player plays, about a second late, while you listen. Never a pedal, a controller, a keyboard's name or audio.
+   *   listen(on)     → {listening, now}   Rig shows the user that you listen; ask for it only while you need it
+   *   onNotes(fn)    → unsubscribe; fn({now, playing, notes: [{note, vel, at, dur}]}): notes that are over (dur: as long as key
+   *                    or pedal held them) and whether one is held now. Seconds since you began to listen
+   *   onForget(fn)   → unsubscribe; fn(reason): PANIC, another song, the audio or Rig's page restarted: forget what you heard
+   * Keep it in memory only: no storage, no log, no status text.
+   */
+  get keys() {
+    return {
+      listen: (on) => this.call('keys.listen', { on: on === true }),
+      onNotes: (fn) => this.on('keys.notes', fn),
+      onForget: (fn) => this.on('keys.forget', (m) => fn(isPlainObject(m) ? m.reason : undefined)),
     };
   }
 

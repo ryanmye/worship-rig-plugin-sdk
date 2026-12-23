@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { catalogueAdd, catalogueErrors, checkManifest, checkSounds, main, pack, packSounds, rawPublicKey, readSoundPack,
+import { catalogueAdd, catalogueErrors, catalogueRevoke, checkManifest, checkSounds, main, pack, packSounds, rawPublicKey, readSoundPack,
   readZip, sign, zipStored } from '../tools/rigp.mjs';
 import { compile } from '../tools/schema-lite.mjs';
 import { createPlugin } from '../sdk/js/rig-plugin.js';
@@ -51,7 +51,7 @@ test('rigp: soundPack in a manifest', () => {
     [only({ url: 'https://github.com/a/b/raw/main/x.zip' }), /\/soundPack\/url: must be a release asset/],
     [only({ earlier: [M.soundPack.files] }), /earlier: has this version's own digest/],
   ]) assert.match(checkManifest(m).errors.join('\n'), want);
-  // an importer or a content pack can't, and half an address is none
+  // an importer can't, and half an address is none
   const half = { ...M, soundPack: { ...M.soundPack } };
   delete half.soundPack.size;
   assert.equal(schema(JSON.parse(JSON.stringify(M))).valid, true);
@@ -134,6 +134,51 @@ test('rigp sounds check, and the catalogue says what comes along', (t) => {
   const bad = structuredClone(r.catalogue);
   bad.plugins[0].soundPack.size = 0;
   assert.match(catalogueErrors(bad, { keys }).join('\n'), /soundPack: must be \{name, version, size\}/);
+});
+
+test('a sound pack by itself: kind content, nothing else, always with a download', () => {
+  const S = MANIFESTS.soundPack;
+  assert.deepEqual(checkManifest(S).errors, []);
+  assert.equal(schema(S).valid, true);
+  const { url, sha256, size, ...local } = S.soundPack;
+  for (const m of [{ ...S, content: { samples: ['a'] } }, { ...S, soundPack: local }, { ...S, entry: 'main.js' }, { ...S, permissions: { notify: true } },
+    { ...S, soundPack: undefined }]) assert.equal(schema(JSON.parse(JSON.stringify(m))).valid, false, JSON.stringify(m));
+  assert.match(checkManifest({ ...S, api: '1.6' }).errors.join('\n'), /\/soundPack: needs "api": "1\.7"/);
+  assert.match(checkManifest({ ...S, minRig: '2.8.0' }).errors.join('\n'), /API 1\.7 needs Worship Rig 2\.9\.0/);
+});
+
+test('rigp catalogue: sound packs in a list of their own, two sizes in one group, updates and withdrawals', (t) => {
+  const dir = temp(t);
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const keys = { 'test-a': rawPublicKey(publicKey) };
+  const opts = { key: privateKey, keyId: 'test-a', keys };
+  const index = join(dir, 'index.json');
+  const add = (m, more = {}) => {
+    const d = folder(join(dir, `${m.id}-${m.version}`), { 'manifest.json': JSON.stringify(m), ...(m.entry ? { [m.entry]: '' } : {}) });
+    assert.deepEqual(sign(d, opts).errors, []);
+    const zip = join(dir, `${m.id}-${m.version}.zip`);
+    assert.deepEqual(pack(d, zip, { keys }).errors, []);
+    return catalogueAdd(index, { ...opts, ...more, zip, url: `https://github.com/a/b/releases/download/v/${m.id}-${m.version}.zip` });
+  };
+  const S = MANIFESTS.soundPack;
+  const small = { ...S, id: 'org.example.a-small', soundPack: { ...S.soundPack, name: 'Grand small', size: 55000000 } };
+  assert.deepEqual(add(M).errors, []);
+  assert.deepEqual(add(S, { group: 'grand', label: 'Full' }).errors, []);
+  let cat = add(small, { group: 'grand', label: 'Small' }).catalogue;
+  assert.deepEqual([cat.plugins.map((e) => e.id), cat.packs.map((e) => `${e.id} ${e.group} ${e.label} ${e.soundPack.size}`)],
+    [[M.id], ['org.example.grand grand Full 112503861', 'org.example.a-small grand Small 55000000']], 'in the order they came');
+  cat = add({ ...S, version: '1.1.0' }).catalogue;
+  assert.deepEqual(cat.packs.map((e) => `${e.version} ${e.label}`), ['1.1.0 Full', '1.0.0 Small'], 'the place and the label stay');
+  assert.match(add(M, { group: 'x', label: 'y' }).errors.join(), /--group and --label are a sound pack's/);
+  for (const [change, why] of [[(c) => { delete c.packs[0].label; }, /group .* and label .* go together/],
+    [(c) => { c.plugins.push(c.packs.pop()); }, /a sound pack belongs in packs/], [(c) => { c.packs.push(c.plugins.pop()); }, /is kind content/],
+    [(c) => { c.packs.push(c.plugins[0]); }, /listed twice/]]) {
+    const c = structuredClone(cat);
+    change(c);
+    assert.match(catalogueErrors(c, { keys }).join('\n'), why);
+  }
+  cat = catalogueRevoke(index, { ...opts, id: S.id, versions: ['1.1.0'] }).catalogue;
+  assert.deepEqual(cat.packs.map((e) => e.id), [small.id]);
 });
 
 test('SDK: welcome.soundPack and the two events', async () => {

@@ -1,6 +1,7 @@
-# Worship Rig plugin API 1.6
+# Worship Rig plugin API 1.7
 
-Status: **1.6**, for Worship Rig 2.8. 1.6 lets a plugin bring its own sampled sounds (§9.12), allows 320 sounds and 48 options, and songs that need less memory (§9.10). 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
+Status: **1.7**, for Worship Rig 2.9. **1.7 adds the `keys` permission**: a plugin may hear the notes the player plays (§9.13); `away` and
+`room` for a plugin's own notes (§9.5); and a sound pack by itself (§9.14). 1.6 (Rig 2.8) lets a plugin bring its own sampled sounds (§9.12), allows 320 sounds and 48 options, and songs that need less memory (§9.10). 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
 `play.spots`, `spot` in `play.notes`, `pos` in `sounds.play` / `sounds.set`, and Rig's Surround switch in a panel, **and adds the `songs` permission**: songs of its own in the user's library (§9.10). **1.3** (Rig 2.4)
 **added to 1.2's `play` permission** (§9.5): a note's own fade-in, `fade` in
 `play.notes`, and `play.level`, the level of your own notes. **1.2** (Rig 2.3) **added two permissions to 1.1:** `window` (an integration may have a window of
@@ -27,6 +28,7 @@ Contents: 1 Kinds · 2 Runtime · 3 Package · 4 Manifest · 5 Settings · 6 Lif
 | `importer` | Reads files the user picks; writes My Samples, My Pads or patch packs through the host | JavaScript | 2.0 |
 | `integration` | Follows or controls Rig for an outside app (a set-list app, a stage display) | JavaScript | 2.1 (draft) |
 | `content` | A manifest plus folders in Rig's existing sample, patch-pack and pad formats | none | 2.0.x |
+| `content` with only a `soundPack` | A sound pack: sampled instruments to download from Settings (§9.14) | none | 2.9 |
 
 Audio plugins (AU, VST3, CLAP) are native code. They are not part of this API.
 
@@ -112,11 +114,11 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `settingsVersion` | no | An integer ≥ 1, default 1. Raise it when your settings change shape (§5.3). Not allowed for `content` |
 | `importer` | importers | `{ "outputs": [...] }`: what the importer produces, any of `samples`, `pads`, `patches`; each must also be in `permissions.write` |
 | `integration` | integrations | `{ "keepPlayingOnDisconnect": true }` (optional field): Rig stays where it is if your outside app drops |
-| `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
+| `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list. Left out by a sound pack (§9.14) |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 | `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
 | `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3, 1–320 from API 1.6), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
-| `soundPack` | no | API 1.6 (Rig 2.8), integrations: a folder of sampled instruments that comes with the plugin into My Samples (§9.12) |
+| `soundPack` | no | API 1.6 (Rig 2.8), integrations: a folder of sampled instruments that comes with the plugin into My Samples (§9.12). From API 1.7 (Rig 2.9) alone in a `content` manifest: a sound pack (§9.14) |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -401,6 +403,7 @@ Calls go plugin → host unless the Way column says host → plugin. "Needs" is 
 | `play.spots` | plugin → host | integration (API 1.4) | `play` |
 | `surround.set` | plugin → host | integration (API 1.4) | `play` or `sounds` |
 | `soundPack.get` | plugin → host | integration (API 1.6) | none; a `soundPack` in the manifest |
+| `keys.listen` | plugin → host | integration (API 1.7) | `keys` |
 | `setlist.set` | plugin → host | integration (API 1.1) | `setlist` |
 | `setlist.undo` | plugin → host | integration (API 1.1) | `setlist` |
 | `window.open` | plugin → host | integration (API 1.2) | `window` |
@@ -609,7 +612,8 @@ With the `play` permission an integration decides **which notes, when**; Rig pla
 with its own engine. A plugin never makes a sound itself and never touches a fader, a sound or a song. Rig enforces
 every cap below; your plugin can't change one.
 
-- **`play.start {}`** → `{now: 0, caps}`. Opens a play session. `caps` are the numbers below, and `places`: `true`
+- **`play.start {away?}`** → `{now: 0, caps}`. Opens a play session. `away` (**API 1.7**, Rig 2.9), 0.1 to 5 seconds: once the player plays, or you
+  call `play.stop`, your notes are gone within so many seconds, whatever their places' release; without it they ring out as the places do. `caps` are the numbers below, and `places`: `true`
   when notes can be aimed at one place (Rig on the Mac), and `level` (Rig 2.4): `true` when `play.level` works. Times in `play.notes`
   are **session seconds**: 0 is the moment this call was answered, on Rig's clock. Refused with `busy` while another
   plugin is playing, or within 2 s of the player's last note (unless the user turned on "Keep playing quietly while I
@@ -643,13 +647,15 @@ every cap below; your plugin can't change one.
     **16 notes sounding at once**, or more than **256 notes waiting** (`rate-limited`, which counts toward the §12
     suspension). A refused call queues **nothing**: it's all or nothing.
   - `stopped` when no session is open (call `play.start`).
-- **`play.level {place?, level, secs, cut?}`** → `{level}` (**API 1.3**, Rig 2.4). Moves the level of **your own notes**, the
+- **`play.level {place?, level, secs, cut?, room?}`** → `{level}` (**API 1.3**, Rig 2.4; `room` API 1.7). Moves the level of **your own notes**, the
   held ones included, from where it is now to `level` over `secs`: a swell or a retreat without new notes.
   - `level`: **0 to 1.5**, 1 = as played. `secs`: **0.05 to 60**. The way there is smooth (it starts and ends gently), and
     new notes start at the level of now. A second call goes on from wherever the first one had got to.
   - `place` (optional): one place, 0 to 15; without it, all of them.
   - `cut` (optional): a low-pass on the same notes, **1000 to 20000** Hz (12 dB an octave; 20000 = open), moved over the
     same `secs`, so a swell can open up as it grows. Without it the cut stays as it is.
+  - `room` (optional, **API 1.7**, Rig 2.9): **0 to 1**, how much more of your notes goes to the song's Room, beside the place's own
+    send, moved over the same `secs`. Without it it stays as it is. Sampled instruments only, and only when `caps.room` is `true`.
   - It never touches the player's notes on the same place, nor the place's own level. A key the player presses while
     your note holds it becomes the player's: up to its full level at once, out of your reach. The velocity rules
     (96 at most, 40 while the player plays) apply as before; the level comes on top.
@@ -1148,6 +1154,44 @@ sounds are only downloaded when `files` changed. If they can't be downloaded the
 with its next check. The new folder takes the old one's place in one step, so there is never half of one.
 **When the plugin is removed** Rig asks once whether its sounds go to the Trash too, and names the songs that use them.
 
+### 9.13 The notes the player plays (API 1.7, Rig 2.9)
+
+Needs the `keys` permission, `"api": "1.7"` and `"minRig": "2.9.0"`, and never `net` in the same manifest: Rig refuses it. Older Rigs refuse the plugin
+with "needs plugin API 1.7".
+
+- **`keys.listen {on}`** → `{listening, now}`. Rig notes nothing while nobody listens, and shows the user who does. Listen only while you need it.
+- **Event `keys.notes {now, playing, notes: [{note, vel, at, dur}]}`**: the player's notes that are over, at most one bundle a second, 64 notes in one, and
+  no note sooner than a second after it was struck. `note` as pressed (as in `play.notes`), `vel` as played, `at` and `now` in seconds since you began to
+  listen, `dur` as long as its key or the sustain pedal held it. `playing: false`: nothing is held, and all has been told.
+- No pedal, controller, keyboard name, audio, and no plugin's notes.
+- **Event `keys.forget {reason}`** (`panic`, `song`, `audio`, `page`): Rig has forgotten what it heard. Forget it too, and what you made of it. After
+  `page`, call `keys.listen` again.
+- What you heard belongs to the player: keep it in memory only. No storage, no log, no status text; show in your panel that you listen, with a way to forget.
+
+### 9.14 A sound pack by itself (API 1.7, Rig 2.9)
+
+Sampled instruments without a plugin. Settings › Sounds & Samples lists them under **More sounds**: a name, a line, a size and
+**Get**; then **Installed**, with **Remove**. The Mac app only. A sound pack is a signed plugin of kind `content` that has a `soundPack`
+and nothing else: no `content` block, no code, no permissions, `"permissions": {}`.
+
+```json
+{
+  "api": "1.7", "id": "com.example.grand", "name": "Concert Grand", "version": "1.0.0", "kind": "content", "minRig": "2.9.0",
+  "author": "Example", "license": "CC-BY-4.0", "description": "A concert grand in ten layers.", "permissions": {},
+  "soundPack": { "name": "Concert Grand", "version": "1.0.0", "files": "<digest>", "bytes": 112415000,
+    "url": "https://github.com/example/grand/releases/download/v1.0.0/Concert-Grand-1.0.0.zip", "sha256": "<hex>", "size": 112503861 }
+}
+```
+
+- `soundPack` is §9.12's, with `url`, `sha256` and `size` required. `rigp sounds pack` makes the zip and the block. The package itself
+  holds the manifest, and a licence or credits if you like; `rigp sign` and `rigp pack` as for any plugin.
+- `description` is the row's line. `author` and `license` show once it is installed: credit the recordings here and in the folder.
+- **Get** is the user's yes. Updates, a folder the user changed, a withdrawn version and Remove (to the Trash, with the songs that use it
+  named) are §9.12's and §19's.
+- It comes only from the catalogue, in its own list (§19.3), and never shows in Settings › Plugins.
+- **Two sizes** are two sound packs, each with its own `id` and folder, and instruments with ids of their own. `group` and `label` in the
+  catalogue make them one row with a choice.
+
 ## 10. Events
 
 ### 10.1 Event index
@@ -1174,6 +1218,8 @@ with its next check. The new folder takes the old one's place in one step, so th
 | `surround.changed` | `{mode}` | How placed music plays changed: `off`, `headphones`, `speakers` (API 1.4, §9.11); for a plugin with `play` or `sounds` |
 | `soundPack.changed` | `{state, version}` | The sounds that come with your plugin arrived, went or were changed (API 1.6, §9.12) |
 | `instruments.changed` | none | My Samples was read again: there may be other instruments (API 1.6, §9.12); for a plugin with `songs` |
+| `keys.notes` | `{now, playing, notes}` | Notes of the player's own that are over, while you listen (API 1.7, §9.13) |
+| `keys.forget` | `{reason}` | Rig has forgotten what it heard: `panic`, `song`, `audio`, `page` (API 1.7, §9.13) |
 | `state.<topic>` | the topic's new value | A subscribed topic changed (integrations): `state.song`, `state.setlist`, `state.snapshot`, `state.transport`, `state.lock`, `state.library.index`, `state.library.charts` |
 
 `state.*` events are sent at once, coalesced to at most 20 a second per topic.
@@ -1350,6 +1396,7 @@ never in your page. Details and the install-sheet wording are in [`permissions.m
 | `window` | integration (API 1.2) | `true`: a window of its own, with a `window` block (§9.8) |
 | `sounds` | integration (API 1.2) | `true`: play recordings, its own (the `sounds` list) and ones the user adds (§9.9) |
 | `songs` | integration (API 1.4) | `true`: make songs of its own in the library, and see which instruments there are (§9.10) |
+| `keys` | integration (API 1.7) | `true`: hear the notes the player plays, while it listens (§9.13). Not together with `net` |
 
 **Never grantable**, by any plugin: editing the library, songs or settings (including the remote actions that do), but for
 the setlists and songs of its own that `setlist` and `songs` give it;
@@ -1398,6 +1445,8 @@ tokens and trust.
 - **1.6** (Rig 2.8) adds `soundPack`, sampled sounds that come with the plugin (§9.12), takes 320 `sounds` (§9.9) and 48 options in a panel's choice (§9.6), and adds `halfMemory` and `reach` to
   a song a plugin makes (§9.10). A plugin that uses any of them must say `"api": "1.6"` (Rig refuses it from an older one)
   and `"minRig": "2.8.0"` (`rigp validate` requires the two together). With the SDK, pass `api: '1.6'` to `createPlugin()`.
+- **1.7** (Rig 2.9) adds the `keys` permission (§9.13), `away` and `room` for `play` (§9.5), and a sound pack by itself (§9.14). It must
+  say `"api": "1.7"` and `"minRig": "2.9.0"` (`rigp validate` requires the two together).
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 
@@ -1593,3 +1642,19 @@ A plugin's page in Settings › Plugins has a switch, **Update automatically**.
   stopped halfway and Rig took a mixed copy, Update from folder replaces it.
 - **Working on a signed plugin?** While the folder you added it from differs from what is installed, the catalogue leaves your
   copy alone. If the folder is unchanged and you want to stay on that version, turn the switch off.
+
+### 19.3 Sound packs: `packs` (from Rig 2.9)
+
+```json
+"packs": [
+  { "id": "com.example.grand", "name": "Concert Grand", "version": "1.0.0", "minRig": "2.9.0", "description": "…", "kind": "content",
+    "zip": { "url": "…/com.example.grand-1.0.0.zip", "sha256": "<hex>", "size": 1234 },
+    "soundPack": { "name": "Concert Grand", "version": "1.0.0", "size": 112503861 }, "group": "concert-grand", "label": "Full" } ]
+```
+
+- A second list beside `plugins`, under the same signature: the same entry with `kind` `content`, its `soundPack`, and optionally `newer`.
+  An id is in one of the two lists. `revoked` is for both.
+- **Rig 2.1 to 2.8 don't look at `packs`** and ignore it. In `plugins` each of them would offer a sound pack as a plugin that needs a later Rig.
+- `group` (1–32 of `a-z 0-9 -`) and `label` (1–24 characters) go together: entries of one group are one row, in the list's order, the labels
+  its choice. The first one's `name` and `description` are the row's.
+- `rigp catalogue add` puts a sound pack here; `--group` and `--label` set the two, and a later version keeps them.

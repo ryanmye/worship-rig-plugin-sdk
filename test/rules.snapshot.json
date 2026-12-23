@@ -114,6 +114,7 @@
   "#/$defs/integrationPermissions/properties/window/const": true,
   "#/$defs/integrationPermissions/properties/sounds/const": true,
   "#/$defs/integrationPermissions/properties/songs/const": true,
+  "#/$defs/integrationPermissions/properties/keys/const": true,
   "#/$defs/actionName/enum": [
    "prevSong",
    "nextSong",
@@ -317,7 +318,9 @@
   "#/allOf/1/then/required/integration": true,
   "#/allOf/1/then/properties/importer": false,
   "#/allOf/1/then/properties/content": false,
-  "#/allOf/2/then/required/content": true,
+  "#/allOf/2/then/then/properties/content": false,
+  "#/allOf/2/then/then/properties/soundPack/required/url": true,
+  "#/allOf/2/then/else/required/content": true,
   "#/allOf/2/then/properties/permissions/maxProperties": 0,
   "#/allOf/2/then/properties/entry": false,
   "#/allOf/2/then/properties/settings": false,
@@ -326,8 +329,7 @@
   "#/allOf/2/then/properties/integration": false,
   "#/allOf/2/then/properties/panel": false,
   "#/allOf/2/then/properties/window": false,
-  "#/allOf/2/then/properties/sounds": false,
-  "#/allOf/2/then/properties/soundPack": false
+  "#/allOf/2/then/properties/sounds": false
  },
  "messages": {
   "#/type": "object",
@@ -407,7 +409,8 @@
    "instruments.find",
    "play.spots",
    "surround.set",
-   "soundPack.get"
+   "soundPack.get",
+   "keys.listen"
   ],
   "#/$defs/fromHost/allOf/1/properties/t/enum": [
    "welcome",
@@ -605,7 +608,8 @@
    "instruments.find",
    "play.spots",
    "surround.set",
-   "soundPack.get"
+   "soundPack.get",
+   "keys.listen"
   ],
   "#/$defs/call/properties/args/type": "object",
   "#/$defs/call/allOf/0/then/required/args": true,
@@ -646,6 +650,7 @@
   "#/$defs/call/allOf/37/then/required/args": true,
   "#/$defs/call/allOf/39/then/required/args": true,
   "#/$defs/call/allOf/40/then/required/args": true,
+  "#/$defs/call/allOf/41/then/required/args": true,
   "#/$defs/result/required/id": true,
   "#/$defs/result/required/ok": true,
   "#/$defs/result/properties/ok/type": "boolean",
@@ -678,7 +683,9 @@
      "sounds.stopped",
      "surround.changed",
      "soundPack.changed",
-     "instruments.changed"
+     "instruments.changed",
+     "keys.notes",
+     "keys.forget"
     ]
    },
    {
@@ -706,7 +713,9 @@
    "sounds.stopped",
    "surround.changed",
    "soundPack.changed",
-   "instruments.changed"
+   "instruments.changed",
+   "keys.notes",
+   "keys.forget"
   ],
   "#/$defs/event/properties/name/anyOf/1/type": "string",
   "#/$defs/event/properties/name/anyOf/1/pattern": "^state\\.(song|setlist|snapshot|transport|lock|library\\.index|library\\.charts)$",
@@ -726,6 +735,8 @@
   "#/$defs/event/allOf/12/then/required/data": true,
   "#/$defs/event/allOf/13/then/required/data": true,
   "#/$defs/event/allOf/14/then/required/data": true,
+  "#/$defs/event/allOf/15/then/required/data": true,
+  "#/$defs/event/allOf/16/then/required/data": true,
   "#/$defs/status/type": "object",
   "#/$defs/status/required/state": true,
   "#/$defs/status/properties/text/maxLength": 80,
@@ -1115,6 +1126,9 @@
   "#/$defs/args.play.level/properties/cut/type": "number",
   "#/$defs/args.play.level/properties/cut/minimum": 1000,
   "#/$defs/args.play.level/properties/cut/maximum": 20000,
+  "#/$defs/args.play.level/properties/room/type": "number",
+  "#/$defs/args.play.level/properties/room/minimum": 0,
+  "#/$defs/args.play.level/properties/room/maximum": 1,
   "#/$defs/playEvent/type": "object",
   "#/$defs/playEvent/required/at": true,
   "#/$defs/playEvent/required/note": true,
@@ -1671,6 +1685,46 @@
   "#/$defs/data.soundPack.changed/properties/version/type": "string",
   "#/$defs/value.soundPack.get/type": "object",
   "#/$defs/value.soundPack.get/required/state": true,
-  "#/$defs/value.soundPack.get/properties/state/type": "string"
+  "#/$defs/value.soundPack.get/properties/state/type": "string",
+  "#/$defs/args.play.start/type": "object",
+  "#/$defs/args.play.start/properties/away/type": "number",
+  "#/$defs/args.play.start/properties/away/minimum": 0.1,
+  "#/$defs/args.play.start/properties/away/maximum": 5,
+  "#/$defs/args.keys.listen/type": "object",
+  "#/$defs/args.keys.listen/required/on": true,
+  "#/$defs/args.keys.listen/properties/on/type": "boolean",
+  "#/$defs/data.keys.notes/type": "object",
+  "#/$defs/data.keys.notes/required/now": true,
+  "#/$defs/data.keys.notes/required/playing": true,
+  "#/$defs/data.keys.notes/required/notes": true,
+  "#/$defs/data.keys.notes/properties/now/type": "number",
+  "#/$defs/data.keys.notes/properties/now/minimum": 0,
+  "#/$defs/data.keys.notes/properties/playing/type": "boolean",
+  "#/$defs/data.keys.notes/properties/notes/type": "array",
+  "#/$defs/data.keys.notes/properties/notes/maxItems": 64,
+  "#/$defs/data.keys.notes/properties/notes/items/type": "object",
+  "#/$defs/data.keys.notes/properties/notes/items/required/note": true,
+  "#/$defs/data.keys.notes/properties/notes/items/required/vel": true,
+  "#/$defs/data.keys.notes/properties/notes/items/required/at": true,
+  "#/$defs/data.keys.notes/properties/notes/items/required/dur": true,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/note/type": "integer",
+  "#/$defs/data.keys.notes/properties/notes/items/properties/note/minimum": 0,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/note/maximum": 127,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/vel/type": "integer",
+  "#/$defs/data.keys.notes/properties/notes/items/properties/vel/minimum": 1,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/vel/maximum": 127,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/at/type": "number",
+  "#/$defs/data.keys.notes/properties/notes/items/properties/at/minimum": 0,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/dur/type": "number",
+  "#/$defs/data.keys.notes/properties/notes/items/properties/dur/minimum": 0,
+  "#/$defs/data.keys.notes/properties/notes/items/properties/dur/maximum": 600,
+  "#/$defs/data.keys.forget/type": "object",
+  "#/$defs/data.keys.forget/required/reason": true,
+  "#/$defs/data.keys.forget/properties/reason/enum": [
+   "panic",
+   "song",
+   "audio",
+   "page"
+  ]
  }
 }

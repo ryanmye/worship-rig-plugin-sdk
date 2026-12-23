@@ -26,7 +26,7 @@ import { compile, formatErrors } from './schema-lite.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 /** The API version this rigp checks against. */
-export const API_VERSION = '1.6';
+export const API_VERSION = '1.7';
 const SIGNATURE = 'SIGNATURE.json';
 const MANIFEST = 'manifest.json';
 
@@ -125,6 +125,11 @@ export function checkManifest(m) {
     const [a, b] = String(m.minRig).split('.').map(Number);
     if (a < 2 || (a === 2 && b < 8)) errors.push(`/minRig: API 1.6 needs Worship Rig 2.8.0 or later (it says ${m.minRig})`);
   }
+  if (major === 1 && minor === 7) {
+    // API 1.7 (Rig 2.9: `keys`, `away` and `room`, a sound pack): the same
+    const [a, b] = String(m.minRig).split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 9)) errors.push(`/minRig: API 1.7 needs Worship Rig 2.9.0 or later (it says ${m.minRig})`);
+  }
   if (m.permissions && m.permissions.songs !== undefined && major === 1 && minor < 4) {
     errors.push('/permissions/songs: needs "api": "1.4"');
   }
@@ -148,6 +153,11 @@ export function checkManifest(m) {
     if (major === 1 && minor < 1) errors.push('/permissions/play: needs "api": "1.1"');
     const [a, b] = m.minRig.split('.').map(Number);
     if (a < 2 || (a === 2 && b < 2)) errors.push(`/minRig: play needs Worship Rig 2.2.0 or later (it says ${m.minRig})`);
+  }
+  if (m.permissions && m.permissions.keys !== undefined) {
+    // API 1.7 (Rig 2.9, spec/api.md §9.13); what a plugin hears can't leave the Mac
+    if (major === 1 && minor < 7) errors.push('/permissions/keys: needs "api": "1.7"');
+    if (m.permissions.net !== undefined) errors.push('/permissions/keys: not together with net');
   }
   if (m.permissions && m.permissions.setlist !== undefined) {
     // API 1.1 (Rig 2.2, spec/api.md §9.7): Rig refuses `setlist` in a 1.0 manifest, and a Rig before 2.2 has none
@@ -222,7 +232,8 @@ export function checkManifest(m) {
 
   if (m.soundPack !== undefined) {
     // API 1.6 (Rig 2.8, spec/api.md §9.12). (Integrations only: the schema's rule.)
-    if (major === 1 && minor < 6) errors.push('/soundPack: needs "api": "1.6"');
+    const least = m.kind === 'content' ? 7 : 6; // by itself, a sound pack (spec/api.md §9.14), from API 1.7
+    if (major === 1 && minor < least) errors.push(`/soundPack: needs "api": "1.${least}"`);
     const why = m.soundPack.url === undefined ? null : soundPackUrlProblem(m.soundPack.url);
     if (why) errors.push(`/soundPack/url: ${why}`);
     if (Array.isArray(m.soundPack.earlier) && m.soundPack.earlier.includes(m.soundPack.files)) {
@@ -1225,9 +1236,10 @@ export function summarizePermissions(m) {
   if (p.sounds === true) out.push('Plays its own sounds, and sounds you add to it');
   if (p.notify === true) out.push('Shows short messages in Rig');
   if (p.play === true) out.push('Plays notes on your instruments (stops when you play or press Panic)');
+  if (p.keys === true) out.push('Hears the notes you play, while it listens (not the sound; it can’t go online)');
   if (p.setlist === true) out.push('Builds setlists from your library and sets those songs\' keys');
   if (p.songs === true) out.push('Adds its own songs to your library, and sees which instruments you have');
-  if (!out.length) out.push('Asks for no permissions');
+  if (!out.length && m.kind !== 'content') out.push('Asks for no permissions');
   return out;
 }
 
@@ -1237,6 +1249,10 @@ export function summarizePermissions(m) {
  * @param {{keys?: object}} [opts]
  * @returns {string[]}
  */
+/** The catalogue's entries, the sound packs too. */
+const listed = (cat) => [...cat.plugins, ...(Array.isArray(cat.packs) ? cat.packs : [])];
+const isPack = (m) => m.kind === 'content' && m.soundPack !== undefined;
+
 export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
   const errors = [];
   if (!cat || typeof cat !== 'object' || Array.isArray(cat)) return ['the catalogue is not an object'];
@@ -1248,9 +1264,11 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
   if (typeof cat.sig !== 'string') errors.push('sig must be a string');
   const plugins = Array.isArray(cat.plugins) ? cat.plugins : (errors.push('plugins must be an array'), []);
   const revoked = Array.isArray(cat.revoked) ? cat.revoked : (errors.push('revoked must be an array'), []);
+  const packs = cat.packs === undefined ? [] : Array.isArray(cat.packs) ? cat.packs : (errors.push('packs must be an array'), []);
   const ids = new Set();
-  plugins.forEach((e, i) => {
-    const at = `plugins[${i}]`;
+  [...plugins, ...packs].forEach((e, k) => {
+    const pack = k >= plugins.length;
+    const at = pack ? `packs[${k - plugins.length}]` : `plugins[${k}]`;
     if (!e || typeof e !== 'object' || Array.isArray(e)) {
       errors.push(`${at}: not an object`);
       return;
@@ -1262,6 +1280,11 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
     if (typeof e.description !== 'string') errors.push(`${at}.description: must be a string`);
     if (!KINDS.includes(e.kind)) errors.push(`${at}.kind: must be one of ${KINDS.join(', ')}`);
     errors.push(...releaseErrors(e, at), ...laterErrors(e, at));
+    if (pack !== isPack(e)) errors.push(pack ? `${at}: a sound pack is kind content, with its soundPack` : `${at}: a sound pack belongs in packs`);
+    if (pack && (e.group !== undefined || e.label !== undefined) && !(typeof e.group === 'string'
+      && /^[a-z0-9][a-z0-9-]{0,31}$/.test(e.group) && typeof e.label === 'string' && e.label && [...e.label].length <= 24)) {
+      errors.push(`${at}: group (a-z 0-9 -, at most 32) and label (at most 24 characters) go together`);
+    }
   });
   const revokedIds = new Set();
   revoked.forEach((r, i) => {
@@ -1274,7 +1297,7 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
     if (revokedIds.has(r.id)) errors.push(`${at}: ${r.id} is listed twice`);
     revokedIds.add(r.id);
     if (new Set(r.versions).size !== r.versions.length) errors.push(`${at}: a version is listed twice`);
-    const live = plugins.find((e) => e && e.id === r.id);
+    const live = [...plugins, ...packs].find((e) => e && e.id === r.id);
     for (const x of live ? releasesOf(live) : []) {
       if (x && r.versions.includes(x.version)) errors.push(`plugins: ${r.id} ${x.version} is revoked`);
     }
@@ -1383,8 +1406,8 @@ function catalogueText(cat) {
       ...(permissionsSummary !== undefined ? { permissionsSummary } : {}),
       ...(newer !== undefined ? { newer: newer.map(release) } : {}),
       ...(large !== undefined ? { large: large.map(release) } : {}), ...more });
-  const { seq, generated, keyId, plugins, revoked, sig, ...rest } = cat;
-  return `${JSON.stringify({ seq, generated, keyId, plugins: plugins.map(entry), revoked, ...rest, sig }, null, 2)}\n`;
+  const { seq, generated, keyId, plugins, packs, revoked, sig, ...rest } = cat;
+  return `${JSON.stringify({ seq, generated, keyId, plugins: plugins.map(entry), ...(packs ? { packs: packs.map(entry) } : {}), revoked, ...rest, sig }, null, 2)}\n`;
 }
 
 /**
@@ -1515,18 +1538,27 @@ export function catalogueAdd(indexPath, opts) {
     entry.soundPack = { name: m.soundPack.name, version: m.soundPack.version, size: m.soundPack.size };
   }
   const lines = summary === undefined ? summarizePermissions(m) : summary;
-  if (lines) entry.permissionsSummary = lines;
+  if (lines && lines.length) entry.permissionsSummary = lines;
   return updateCatalogue(indexPath, opts, (cat) => {
     const r = cat.revoked.find((x) => x.id === m.id);
     if (r && r.versions.includes(m.version)) throw new Error(`${m.id} ${m.version} is revoked`);
-    const old = cat.plugins.find((x) => x.id === m.id);
+    // a sound pack: a list of its own, in the order they were added (that is the order in Settings)
+    const old = listed(cat).find((x) => x.id === m.id);
+    const home = isPack(m) ? (cat.packs ||= []) : cat.plugins;
+    if (old && !home.includes(old)) throw new Error(`${m.id} is listed as ${isPack(old) ? 'a sound pack' : 'a plugin'}`);
+    const shelf = { group: opts.group ?? old?.group, label: opts.label ?? old?.label };
+    if (!isPack(m) && (opts.group !== undefined || opts.label !== undefined)) throw new Error('--group and --label are a sound pack\'s');
+    const put = (e) => {
+      const { group: g, label: l, ...rest } = e;
+      return shelf.group === undefined && shelf.label === undefined ? rest : { ...rest, ...shelf };
+    };
     // the first release is the entry itself, which every Rig reads
     const first = `${mib}. The catalogue needs a release of ${m.id} of at most ${CATALOGUE_ZIP_MAX >> 20} MiB beside it, `
       + 'for the Rigs before ' + LARGE_MIN_RIG;
     if (!old && big) throw new Error(first);
     if (!old) {
-      cat.plugins.push(entry);
-      return [`${m.id} ${m.version}: added`];
+      home.push(put(entry));
+      return [`${m.id} ${m.version}: added${isPack(m) ? ' to the sound packs' : ''}`];
     }
     const releases = releasesOf(old);
     const same = releases.find((x) => compareSemver(x.version, m.version) === 0);
@@ -1547,7 +1579,7 @@ export function catalogueAdd(indexPath, opts) {
     if (list[0].zip.size > CATALOGUE_ZIP_MAX) throw new Error(first);
     // one entry, one name: the newest release's
     const next = entryOf({ ...old, name: list.at(-1) === entry ? m.name : old.name, kind: m.kind }, list);
-    cat.plugins.splice(cat.plugins.indexOf(old), 1, next);
+    home.splice(home.indexOf(old), 1, put(next));
     const what = same ? `${m.id} ${m.version}: entry refreshed`
       : gone.length ? `${m.id}: ${gone.map((x) => x.version).join(', ')} → ${m.version}`
         : `${m.id} ${m.version}: added for Rig ${m.minRig} and later`;
@@ -1576,12 +1608,13 @@ export function catalogueRevoke(indexPath, opts) {
     }
     r.versions = [...new Set([...r.versions, ...versions])].sort(compareSemver);
     notes.push(`${id}: revoked ${versions.join(', ')}`);
-    const live = cat.plugins.find((x) => x.id === id);
+    const live = listed(cat).find((x) => x.id === id);
+    const home = live && !cat.plugins.includes(live) ? cat.packs : cat.plugins;
     const all = live ? releasesOf(live) : [];
     let left = all.filter((x) => !r.versions.includes(x.version));
     if (left.length && left[0].zip.size > CATALOGUE_ZIP_MAX) left = []; // a large one can't be the entry by itself
     if (left.length < all.length) {
-      cat.plugins.splice(cat.plugins.indexOf(live), 1, ...(left.length ? [entryOf(live, left)] : []));
+      home.splice(home.indexOf(live), 1, ...(left.length ? [entryOf(live, left)] : []));
       const out = all.filter((x) => !left.includes(x)).map((x) => x.version).join(', ');
       notes.push(left.length
         ? `${id} ${out} is no longer listed; ${left.map((x) => `${x.version} (Rig ${x.minRig})`).join(', ')} still is`
@@ -1636,7 +1669,7 @@ function usage() {
     '       rigp sounds pack <folder> --version <v> [--url <https://github.com/…zip>] [--earlier <digest | folder | zip>]... [-o out.zip]',
     '       rigp sounds check <dir> <folder | zip>',
     '       rigp catalogue add    --index <index.json> --key <pem> --zip <plugin.zip> --url <https://…/id-ver.zip>',
-    '                             [--summary <line>]... [--no-summary]',
+    '                             [--summary <line>]... [--no-summary] [--group <id> --label <text>] (a sound pack\'s sizes)',
     '       rigp catalogue revoke --index <index.json> --key <pem> --id <plugin id> --version <v> [--version <v>]...',
     '       rigp catalogue sign   --index <index.json> --key <pem>',
     '       rigp catalogue verify <index.json>',
@@ -1647,7 +1680,7 @@ function usage() {
 }
 
 const FLAGS = { '--key': 1, '--key-id': 1, '--trust': 'many', '-o': 1, '--index': 1, '--zip': 1, '--url': 1,
-  '--summary': 'many', '--no-summary': 0, '--id': 1, '--version': 'many', '--earlier': 'many' };
+  '--summary': 'many', '--no-summary': 0, '--id': 1, '--version': 'many', '--earlier': 'many', '--group': 1, '--label': 1 };
 
 function parseArgs(args) {
   const pos = [];
@@ -1788,8 +1821,8 @@ export function main(argv, io = console) {
       const errors = catalogueErrors(cat, { keys });
       report({ errors });
       if (!errors.length) {
-        for (const line of cat.plugins.flatMap(releaseLines)) io.log(`note    ${line}`);
-        io.log(`ok      seq ${cat.seq}, ${cat.plugins.length} plugin(s), ${cat.revoked.length} revocation(s), ` +
+        for (const line of listed(cat).flatMap(releaseLines)) io.log(`note    ${line}`);
+        io.log(`ok      seq ${cat.seq}, ${cat.plugins.length} plugin(s), ${cat.packs?.length ? `${cat.packs.length} sound pack(s), ` : ''}${cat.revoked.length} revocation(s), ` +
           `signed by ${cat.keyId}`);
       }
       return errors.length ? 1 : 0;
@@ -1799,10 +1832,11 @@ export function main(argv, io = console) {
     let r;
     if (sub === 'add') {
       if (!opt['--zip'] || !opt['--url'] || !allowed('--index', '--key', '--key-id', '--zip', '--url', '--summary',
-        '--no-summary')) return bad();
+        '--no-summary', '--group', '--label')) return bad();
       if (opt['--summary'] && opt['--no-summary']) return bad();
       const summary = opt['--no-summary'] ? null : opt['--summary'];
-      r = catalogueAdd(opt['--index'], { ...base, zip: opt['--zip'], url: opt['--url'], summary });
+      r = catalogueAdd(opt['--index'], { ...base, zip: opt['--zip'], url: opt['--url'], summary, group: opt['--group'],
+        label: opt['--label'] });
     } else if (sub === 'revoke') {
       if (!opt['--id'] || !opt['--version'] || !allowed('--index', '--key', '--key-id', '--id', '--version')) {
         return bad();

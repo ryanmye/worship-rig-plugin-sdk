@@ -565,16 +565,20 @@ test('R2-S2: the queue is bounded by count; past it a call is refused with busy'
   await stopped(host);
 });
 
-test('R2-S2: the queue is bounded by bytes (32 MiB)', async () => {
+test('R2-S2: the queue is bounded by bytes (32 MiB)', async (t) => {
   const { host, rig } = await started();
   fillBucket(rig);
   const b64 = 'A'.repeat(1048576); // 768 KiB decoded, inside the 1 MiB chunk
   const codes = [];
-  // all in one turn, so the queue can't drain meanwhile
+  // all in one turn, so the queue can't drain meanwhile; and on one clock: on a busy Mac 40 MiB of JSON take long enough
+  // for the bucket to fill again, and then nothing has to wait
+  const at = Date.now();
+  t.mock.method(Date, 'now', () => at);
   for (let i = 0; i < 40; i++) {
     rig.call('out.write', { out: 'o1', path: 'b.wav', b64, append: true }, { timeoutMs: 0 })
       .catch((e) => { codes[i] = e.code; });
   }
+  t.mock.restoreAll();
   await tick(0);
   const first = codes.findIndex((c) => c === 'busy');
   // each message is 1 MiB of base64 plus about 100 bytes of JSON, so 31 fit in 32 MiB
