@@ -70,7 +70,7 @@ test('rigp: the panel rules, in their exact words', () => {
     '/permissions/panel: needs a "panel" block', '/minRig: panel needs Worship Rig 2.2.0 or later']);
 });
 
-test('rigp: API 1.0 to 1.6 are accepted, 1.7 and up are refused; 1.3 needs Rig 2.4, 1.4 Rig 2.5, 1.6 Rig 2.8', () => {
+test('rigp: API 1.0 to 1.7 are accepted, 1.8 and up are refused; 1.3 needs Rig 2.4, 1.4 Rig 2.5, 1.6 Rig 2.8, 1.7 Rig 2.9', () => {
   const base = MANIFESTS.importer;
   assert.deepEqual(checkManifest({ ...base, api: '1.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.1' }).errors, []);
@@ -87,7 +87,9 @@ test('rigp: API 1.0 to 1.6 are accepted, 1.7 and up are refused; 1.3 needs Rig 2
   assert.deepEqual(checkManifest({ ...base, api: '1.6', minRig: '2.8.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.6', minRig: '2.7.0' }).errors,
     ['/minRig: API 1.6 needs Worship Rig 2.8.0 or later (it says 2.7.0)']);
-  assert.match(checkManifest({ ...base, api: '1.7', minRig: '2.8.0' }).errors.join(), /\/api: needs API 1\.7; this rigp knows 1\.6/);
+  assert.deepEqual(checkManifest({ ...base, api: '1.7', minRig: '2.8.0' }).errors,
+    ['/minRig: API 1.7 needs Worship Rig 2.9.0 or later (it says 2.8.0)']);
+  assert.match(checkManifest({ ...base, api: '1.8', minRig: '2.9.0' }).errors.join(), /\/api: needs API 1\.8; this rigp knows 1\.7/);
   assert.match(checkManifest({ ...base, api: '1.10' }).errors.join(), /needs API 1\.10/);
   assert.match(checkManifest({ ...base, api: '2.0' }).errors.join(), /not API 1\.x/);
   // a 1.0 manifest without a panel is untouched by the panel rules

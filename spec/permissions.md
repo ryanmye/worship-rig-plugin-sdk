@@ -268,6 +268,15 @@ The list is the schemas' `actionName` enum. Adding a name is a minor API bump an
 - They stop when the player plays (or go on at half level, if the user turned on "Keep playing quietly while I play"), and
   always on PANIC, at the end of a Fade out, and with the plugin's run. At most 6 at once, under a ceiling of −6 dBFS.
 
+### `keys`
+
+```json
+"keys": true
+```
+
+- API 1.7, Rig 2.9, integrations only (the manifest must say `"api": "1.7"` and `"minRig": "2.9.0"`). Hears the notes the player plays, about a second
+  late, while it listens (api.md §9.13). Not together with `net`. Rig shows "Hears your notes" in Settings › Plugins as long as it does.
+
 ### `songs`
 
 ```json
@@ -344,6 +353,7 @@ Rig words each grant plainly, with its numbers. These are the words (Rig 2.0, `p
 | `sounds` (Rig 2.3) | Play its own sounds, and sounds you add to it |
 | `notify` | Show short messages in Rig (at most one every 10 seconds) |
 | `play` (Rig 2.2) | Play notes on your instruments (stops when you play or press Panic) |
+| `keys` (Rig 2.9) | Hear the notes you play, while it listens (not the sound; it can’t go online) |
 | `setlist` (Rig 2.2) | Build setlists from your library and set those songs' keys (never deletes songs or changes their sounds) |
 | `songs` (Rig 2.5) | Add its own songs to your library (never changes yours); and, on a line of its own, See which instruments you have |
 | none | Nothing: it asks for no permissions. |

@@ -87,6 +87,19 @@ export const MANIFESTS = {
       earlier: ['b'.repeat(64), 'c'.repeat(64)], sha256: 'd'.repeat(64), size: 154784416,
       url: 'https://github.com/example/moods/releases/download/v1.2.0/Moods-sounds-1.1.0.zip' },
   },
+  // API 1.7: the notes the player plays
+  keysIntegration: {
+    api: '1.7', id: 'org.example.echo', name: 'Echo', version: '0.1.0', author: 'Example Author',
+    kind: 'integration', minRig: '2.9.0', entry: 'main.js', license: 'MIT',
+    permissions: { keys: true, play: true }, integration: {},
+  },
+  // API 1.7: a sound pack by itself
+  soundPack: {
+    api: '1.7', id: 'org.example.grand', name: 'Grand', version: '1.0.0', author: 'Example Author', license: 'CC-BY-4.0',
+    kind: 'content', minRig: '2.9.0', description: 'Ten layers.', permissions: {},
+    soundPack: { name: 'Grand', version: '1.0.0', files: 'a'.repeat(64), bytes: 112415000, sha256: 'd'.repeat(64), size: 112503861,
+      url: 'https://github.com/example/grand/releases/download/v1.0.0/Grand-1.0.0.zip' },
+  },
   panelImporter: {
     api: '1.1', id: 'org.example.panel-importer', name: 'Panel importer', version: '0.1.0', author: 'Example Author',
     kind: 'importer', minRig: '2.2.0', entry: 'main.js', license: 'MIT',
@@ -190,6 +203,9 @@ export const MESSAGES = [
   call(290, 'play.notes', { events: [{ at: 0, note: 60, vel: 40, dur: 9, fade: 8 }, { at: 0, note: 62, vel: 40, dur: 1, fade: 0 }] }),
   call(291, 'play.level', { level: 0, secs: 0.05 }),
   call(292, 'play.level', { place: 15, level: 1.5, secs: 60, cut: 1000 }),
+  call(297, 'play.level', { level: 0.5, secs: 2, room: 0.4 }), // API 1.7
+  call(298, 'play.start', { away: 0.4 }),
+  call(299, 'keys.listen', { on: true }),
   call(293, 'play.spots', { spots: [{ id: 'left', az: -62 }, { id: 'back_1', az: 180, el: 75, dist: 'horizon', width: 120 },
     { id: 'n', az: -180, el: -30, dist: 2, width: 0 }], secs: 120 }),
   call(294, 'play.notes', { events: [{ at: 0, note: 60, vel: 40, dur: 9, spot: 'left' }] }),
@@ -231,6 +247,8 @@ export const MESSAGES = [
   { v: 1, t: 'event', name: 'surround.changed', data: { mode: 'speakers' } },
   { v: 1, t: 'event', name: 'soundPack.changed', data: { state: 'getting', version: '1.1.0' } }, // API 1.6
   { v: 1, t: 'event', name: 'instruments.changed', data: {} },
+  { v: 1, t: 'event', name: 'keys.notes', data: { now: 12.5, playing: false, notes: [{ note: 60, vel: 72, at: 10.1, dur: 1.4 }] } }, // API 1.7
+  { v: 1, t: 'event', name: 'keys.forget', data: { reason: 'panic' } },
   { v: 1, t: 'result', id: 33, ok: false, error: { code: 'refused', message: 'the user did not ask' } },
   { v: 1, t: 'result', id: 1, ok: true, value: { items: [] } },
   { v: 1, t: 'result', id: 'b', ok: false, error: { code: 'no-permission', message: 'needs write' } },
