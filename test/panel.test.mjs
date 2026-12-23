@@ -70,7 +70,7 @@ test('rigp: the panel rules, in their exact words', () => {
     '/permissions/panel: needs a "panel" block', '/minRig: panel needs Worship Rig 2.2.0 or later']);
 });
 
-test('rigp: API 1.0 to 1.5 are accepted, 1.6 and up are refused; 1.3 needs Rig 2.4, 1.4 Rig 2.5', () => {
+test('rigp: API 1.0 to 1.6 are accepted, 1.7 and up are refused; 1.3 needs Rig 2.4, 1.4 Rig 2.5, 1.6 Rig 2.8', () => {
   const base = MANIFESTS.importer;
   assert.deepEqual(checkManifest({ ...base, api: '1.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.1' }).errors, []);
@@ -84,7 +84,10 @@ test('rigp: API 1.0 to 1.5 are accepted, 1.6 and up are refused; 1.3 needs Rig 2
   assert.deepEqual(checkManifest({ ...base, api: '1.5', minRig: '2.6.0' }).errors, []);
   assert.deepEqual(checkManifest({ ...base, api: '1.5', minRig: '2.5.0' }).errors,
     ['/minRig: API 1.5 needs Worship Rig 2.6.0 or later (it says 2.5.0)']);
-  assert.match(checkManifest({ ...base, api: '1.6', minRig: '2.6.0' }).errors.join(), /\/api: needs API 1\.6; this rigp knows 1\.5/);
+  assert.deepEqual(checkManifest({ ...base, api: '1.6', minRig: '2.8.0' }).errors, []);
+  assert.deepEqual(checkManifest({ ...base, api: '1.6', minRig: '2.7.0' }).errors,
+    ['/minRig: API 1.6 needs Worship Rig 2.8.0 or later (it says 2.7.0)']);
+  assert.match(checkManifest({ ...base, api: '1.7', minRig: '2.8.0' }).errors.join(), /\/api: needs API 1\.7; this rigp knows 1\.6/);
   assert.match(checkManifest({ ...base, api: '1.10' }).errors.join(), /needs API 1\.10/);
   assert.match(checkManifest({ ...base, api: '2.0' }).errors.join(), /not API 1\.x/);
   // a 1.0 manifest without a panel is untouched by the panel rules
@@ -143,8 +146,8 @@ test('messages schema: panel.set items', () => {
     [{ type: 'toggle', id: 't', label: 'T', value: 'yes' }, 'a toggle value that is not a boolean'],
     [{ type: 'toggle', id: 't', label: 'T' }, 'a toggle without a value'],
     [{ type: 'choice', id: 'c', options: [{ value: 'a', label: 'A' }], value: 'a' }, 'one option'],
-    [{ type: 'choice', id: 'c', options: Array.from({ length: 25 }, (_, i) => ({ value: i, label: `${i}` })),
-      value: 0 }, '25 options'],
+    [{ type: 'choice', id: 'c', options: Array.from({ length: 49 }, (_, i) => ({ value: i, label: `${i}` })),
+      value: 0 }, '49 options'],
     [{ type: 'choice', id: 'c', options: [{ value: '', label: 'A' }, { value: 'b', label: 'B' }], value: null },
       'an empty option value'],
     [{ type: 'choice', id: 'c', options: [{ value: true, label: 'A' }, { value: 'b', label: 'B' }], value: null },
@@ -237,9 +240,9 @@ test('validatePanelItems: what fails, and why', () => {
     ['disabled null', [btn('b', { disabled: null })], 'invalid', /disabled:/],
     ['a toggle without a value', [{ type: 'toggle', id: 't', label: 'T' }], 'invalid', /a toggle needs value/],
     ['one option', [{ type: 'choice', id: 'c', options: [{ value: 'a', label: 'A' }], value: 'a' }], 'invalid',
-      /options: is a list of 2–24/],
-    ['25 options', [{ type: 'choice', id: 'c', value: 0,
-      options: Array.from({ length: 25 }, (_, i) => ({ value: i, label: 'x' })) }], 'invalid', /2–24/],
+      /options: is a list of 2–48/],
+    ['49 options', [{ type: 'choice', id: 'c', value: 0,
+      options: Array.from({ length: 49 }, (_, i) => ({ value: i, label: 'x' })) }], 'invalid', /2–48/],
     ['an option value twice', [{ type: 'choice', id: 'c', value: 'a',
       options: [{ value: 'a', label: 'A' }, { value: 'a', label: 'B' }] }], 'invalid', /has a value twice/],
     ['an option value of 65', [{ type: 'choice', id: 'c', value: null,

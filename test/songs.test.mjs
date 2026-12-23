@@ -37,7 +37,7 @@ test('the vectors: the schema and checkSong take what Rig takes and refuse what 
 test('the format is the same in the SDK, the schema and the spec', () => {
   const D = messages.$defs;
   const place = D.songPlace.properties;
-  const special = ['instrument', 'empty', 'muted', 'range', 'fixedVelocity', 'params'];
+  const special = ['instrument', 'empty', 'muted', 'range', 'reach', 'fixedVelocity', 'params'];
   assert.deepEqual(Object.keys(place).filter((k) => !special.includes(k)).sort(), Object.keys(SONG_FORMAT.place).sort());
   assert.deepEqual(Object.keys(place.eq.properties).sort(), Object.keys(SONG_FORMAT.place.eq).sort());
   assert.deepEqual(D.songPlace.properties.velocity.enum, SONG_FORMAT.place.velocity);

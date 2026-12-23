@@ -6,7 +6,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, truncateSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkManifest, validate, summarizePermissions, sniffSound, catalogueAdd, CATALOGUE_ZIP_MAX }
+import { checkManifest, validate, summarizePermissions, sniffSound, catalogueAdd, CATALOGUE_LARGE_MAX }
   from '../tools/rigp.mjs';
 import { compile } from '../tools/schema-lite.mjs';
 import { createPlugin, SOUND_LIMITS, checkSoundArgs } from '../sdk/js/rig-plugin.js';
@@ -43,12 +43,15 @@ test('rigp: sounds on an integration, API 1.2 and Rig 2.3; its rules in their ex
   assert.ok(summarizePermissions(W).includes('Plays its own sounds, and sounds you add to it'));
 });
 
-test('up to 32 sounds below API 1.3, up to 64 from it', () => {
+test('up to 32 sounds below API 1.3, 64 below 1.6, 160 from it', () => {
   const list = (n) => Array.from({ length: n }, (_, i) => ({ ...W.sounds[0], id: `s${i}` }));
   assert.deepEqual(checkManifest({ ...W, sounds: list(32) }).errors, []);
   assert.ok(checkManifest({ ...W, sounds: list(33) }).errors.includes('/sounds: at most 32 below API 1.3 (it lists 33)'));
   assert.deepEqual(checkManifest({ ...W, api: '1.3', minRig: '2.4.0', sounds: list(64) }).errors, []);
-  assert.equal(schema({ ...W, sounds: list(65) }).valid, false);
+  assert.ok(checkManifest({ ...W, api: '1.5', minRig: '2.6.0', sounds: list(65) }).errors
+    .includes('/sounds: at most 64 below API 1.6 (it lists 65)'));
+  assert.deepEqual(checkManifest({ ...W, api: '1.6', minRig: '2.8.0', sounds: list(160) }).errors, []);
+  assert.equal(schema({ ...W, sounds: list(161) }).valid, false);
 });
 
 test('schema: what a sound may be', () => {
@@ -84,7 +87,7 @@ test('validate: the files are there, are what their names say, and fit', (t) => 
   assert.match(validate(dir).errors.join(), /other\.bin: 33\.0 MiB; Rig takes at most 32 MiB/);
 });
 
-test('sniffSound knows each kind; a catalogue takes no zip that older Rigs would refuse it for', (t) => {
+test('sniffSound knows each kind; a catalogue takes no zip over its largest', (t) => {
   const b = (s) => Buffer.from(s, 'latin1');
   assert.deepEqual(['RIFF1234WAVE', 'FORM1234AIFF', 'caff', 'fLaC', '1234ftypM4A ', 'ID3', '\xff\xfb', '\xff\xf1', 'OggS']
     .map((s) => sniffSound(b(s))), ['wav', 'aiff', 'caf', 'flac', 'm4a', 'mp3', 'mp3', 'aac', null]);
@@ -92,9 +95,9 @@ test('sniffSound knows each kind; a catalogue takes no zip that older Rigs would
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const zip = join(dir, 'big.zip');
   writeFileSync(zip, '');
-  truncateSync(zip, CATALOGUE_ZIP_MAX + 1);
+  truncateSync(zip, CATALOGUE_LARGE_MAX + 1);
   const r = catalogueAdd(join(dir, 'index.json'), { zip, url: 'https://x.example/big.zip' });
-  assert.match(r.errors.join(), /Rig 2\.2 and earlier refuse a whole catalogue/);
+  assert.match(r.errors.join(), /the catalogue takes at most 160 MiB/);
 });
 
 async function started(methods) {

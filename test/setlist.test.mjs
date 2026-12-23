@@ -11,8 +11,8 @@ import { checkManifest, summarizePermissions } from '../tools/rigp.mjs';
 import { FakeHost } from './lib/fake-host.mjs';
 import { MANIFESTS } from './lib/fixtures.mjs';
 
-test('the SDK knows API 1.5 and the setlist methods; plugins still say 1.0 unless told', () => {
-  assert.equal(API_VERSION, '1.5');
+test('the SDK knows API 1.6 and the setlist methods; plugins still say 1.0 unless told', () => {
+  assert.equal(API_VERSION, '1.6');
   assert.equal(DEFAULT_API, '1.0');
   assert.equal(METHODS['setlist.set'], 'plugin');
   assert.equal(METHODS['setlist.undo'], 'plugin');

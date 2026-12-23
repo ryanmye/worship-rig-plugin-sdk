@@ -25,7 +25,7 @@ import { compile, formatErrors } from './schema-lite.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 /** The API version this rigp checks against. */
-export const API_VERSION = '1.5';
+export const API_VERSION = '1.6';
 const SIGNATURE = 'SIGNATURE.json';
 const MANIFEST = 'manifest.json';
 
@@ -119,6 +119,11 @@ export function checkManifest(m) {
     const [a, b] = String(m.minRig).split('.').map(Number);
     if (a < 2 || (a === 2 && b < 6)) errors.push(`/minRig: API 1.5 needs Worship Rig 2.6.0 or later (it says ${m.minRig})`);
   }
+  if (major === 1 && minor === 6) {
+    // API 1.6 (Rig 2.8: more sounds and options, a song's `halfMemory` and `reach`): the same
+    const [a, b] = String(m.minRig).split('.').map(Number);
+    if (a < 2 || (a === 2 && b < 8)) errors.push(`/minRig: API 1.6 needs Worship Rig 2.8.0 or later (it says ${m.minRig})`);
+  }
   if (m.permissions && m.permissions.songs !== undefined && major === 1 && minor < 4) {
     errors.push('/permissions/songs: needs "api": "1.4"');
   }
@@ -202,6 +207,8 @@ export function checkManifest(m) {
     const seen = new Set();
     if (Array.isArray(m.sounds) && m.sounds.length > 32 && major === 1 && minor < 3) {
       errors.push(`/sounds: at most 32 below API 1.3 (it lists ${m.sounds.length})`);
+    } else if (Array.isArray(m.sounds) && m.sounds.length > 64 && major === 1 && minor < 6) {
+      errors.push(`/sounds: at most 64 below API 1.6 (it lists ${m.sounds.length})`);
     }
     (Array.isArray(m.sounds) ? m.sounds : []).forEach((s, i) => {
       if (seen.has(s.id)) errors.push(`/sounds/${i}/id: "${s.id}" is used twice`);
@@ -1088,7 +1095,7 @@ export function catalogueErrors(cat, { keys = PINNED_KEYS } = {}) {
     if (typeof e.name !== 'string' || !e.name) errors.push(`${at}.name: must be a string`);
     if (typeof e.description !== 'string') errors.push(`${at}.description: must be a string`);
     if (!KINDS.includes(e.kind)) errors.push(`${at}.kind: must be one of ${KINDS.join(', ')}`);
-    errors.push(...releaseErrors(e, at), ...newerErrors(e, at));
+    errors.push(...releaseErrors(e, at), ...laterErrors(e, at));
   });
   const revokedIds = new Set();
   revoked.forEach((r, i) => {
@@ -1143,30 +1150,43 @@ function releaseErrors(e, at) {
 }
 
 /**
- * Problems with an entry's `newer` (Rig 2.2): each release checked like the entry, then the order: version and minRig
- * both go up from the entry through the list, so every release is the newest for some Rig.
+ * Problems with an entry's `newer` (Rig 2.2) and `large` (Rig 2.8): each release checked like the entry, its zip small
+ * enough for the Rigs that read that list, then the order: version and minRig both go up from the entry through both, so
+ * every release is the newest for some Rig.
  */
-function newerErrors(e, at) {
-  if (e.newer === undefined) return [];
-  if (!Array.isArray(e.newer)) return [`${at}.newer: must be an array`];
+function laterErrors(e, at) {
   const errors = [];
-  if (e.newer.length > MAX_NEWER) errors.push(`${at}.newer: at most ${MAX_NEWER} releases, not ${e.newer.length}`);
-  e.newer.forEach((r, i) => {
-    const here = `${at}.newer[${i}]`;
-    if (!r || typeof r !== 'object' || Array.isArray(r)) {
-      errors.push(`${here}: not an object`);
-      return;
-    }
-    if (r.description !== undefined && typeof r.description !== 'string') {
-      errors.push(`${here}.description: must be a string`);
-    }
-    errors.push(...releaseErrors(r, here));
-  });
+  if (e.zip && e.zip.size > CATALOGUE_ZIP_MAX) errors.push(`${at}.zip.size: over ${CATALOGUE_ZIP_MAX >> 20} MiB; only \`large\` may hold it`);
+  const where = new Map([[e, at]]);
+  for (const list of ['newer', 'large']) {
+    if (e[list] === undefined) continue;
+    if (!Array.isArray(e[list])) return [...errors, `${at}.${list}: must be an array`];
+    if (e[list].length > MAX_NEWER) errors.push(`${at}.${list}: at most ${MAX_NEWER} releases, not ${e[list].length}`);
+    e[list].forEach((r, i) => {
+      const here = `${at}.${list}[${i}]`;
+      if (!r || typeof r !== 'object' || Array.isArray(r)) {
+        errors.push(`${here}: not an object`);
+        return;
+      }
+      where.set(r, here);
+      if (r.description !== undefined && typeof r.description !== 'string') {
+        errors.push(`${here}.description: must be a string`);
+      }
+      const mine = releaseErrors(r, here);
+      errors.push(...mine);
+      if (mine.length) return;
+      const most = list === 'large' ? CATALOGUE_LARGE_MAX : CATALOGUE_ZIP_MAX;
+      if (r.zip.size > most) errors.push(`${here}.zip.size: over ${most >> 20} MiB`);
+      if (list === 'large' && compareSemver(r.minRig, LARGE_MIN_RIG) < 0) {
+        errors.push(`${here}: only Worship Rig ${LARGE_MIN_RIG} and later read \`large\` (its minRig is ${r.minRig})`);
+      }
+    });
+  }
   if (errors.length || releaseErrors(e, at).length) return errors;
-  [e, ...e.newer].forEach((r, i, all) => {
+  releasesOf(e).forEach((r, i, all) => {
     if (!i) return;
     const p = all[i - 1];
-    const here = `${at}.newer[${i - 1}]`;
+    const here = where.get(r);
     if (compareSemver(r.version, p.version) <= 0) errors.push(`${here}: ${r.version} must be above ${p.version}`);
     if (compareSemver(r.minRig, p.minRig) <= 0) {
       errors.push(`${here}: minRig ${r.minRig} must be above ${p.version}'s ${p.minRig}`);
@@ -1182,10 +1202,11 @@ function catalogueText(cat) {
   const release = ({ version, minRig, description, zip, permissionsSummary, ...more }) => ({ version, minRig,
     ...(description !== undefined ? { description } : {}), zip: zipText(zip),
     ...(permissionsSummary !== undefined ? { permissionsSummary } : {}), ...more });
-  const entry = ({ id, name, version, minRig, description, kind, zip, permissionsSummary, newer, ...more }) => (
+  const entry = ({ id, name, version, minRig, description, kind, zip, permissionsSummary, newer, large, ...more }) => (
     { id, name, version, minRig, description, kind, zip: zipText(zip),
       ...(permissionsSummary !== undefined ? { permissionsSummary } : {}),
-      ...(newer !== undefined ? { newer: newer.map(release) } : {}), ...more });
+      ...(newer !== undefined ? { newer: newer.map(release) } : {}),
+      ...(large !== undefined ? { large: large.map(release) } : {}), ...more });
   const { seq, generated, keyId, plugins, revoked, sig, ...rest } = cat;
   return `${JSON.stringify({ seq, generated, keyId, plugins: plugins.map(entry), revoked, ...rest, sig }, null, 2)}\n`;
 }
@@ -1241,17 +1262,22 @@ export function updateCatalogue(indexPath, { key, keyId = DEFAULT_KEY_ID, keys =
   return { ok: true, errors: [], notes, catalogue: JSON.parse(text) };
 }
 
-/** An entry's releases, the oldest first: its own fields, then its `newer`. */
+/** An entry's releases, the oldest first: its own fields, then its `newer` and `large` together by version. */
 function releasesOf(entry) {
-  return [entry, ...(Array.isArray(entry.newer) ? entry.newer : [])];
+  const later = [...(Array.isArray(entry.newer) ? entry.newer : []), ...(Array.isArray(entry.large) ? entry.large : [])];
+  return [entry, ...later.sort((a, b) => (a && b ? compareSemver(a.version, b.version) : 0))];
 }
 
-/** The entry of `releases` (oldest first): the first one's fields are the entry's own, the rest its `newer`. */
+/**
+ * The entry of `releases` (oldest first): the first one's fields are the entry's own, the rest its `newer`, or its `large`
+ * when their zip is over what Rig 2.2 takes.
+ */
 function entryOf({ id, name, kind, description }, releases) {
-  const strip = ({ id: i, name: n, kind: k, newer, ...r }) => r;
+  const strip = ({ id: i, name: n, kind: k, newer: a, large: b, ...r }) => r;
   const [first, ...rest] = releases.map(strip);
+  const [newer, large] = [false, true].map((big) => rest.filter((r) => (r.zip.size > CATALOGUE_ZIP_MAX) === big));
   return { id, name, kind, ...first, description: first.description ?? description,
-    ...(rest.length ? { newer: rest } : {}) };
+    ...(newer.length ? { newer } : {}), ...(large.length ? { large } : {}) };
 }
 
 /** One line on which release each Rig gets, for an entry with `newer`; none for a plain one. */
@@ -1266,6 +1292,12 @@ function releaseLines(entry) {
  * whole catalogue for one entry over this, every other plugin and every withdrawal in it included.
  */
 export const CATALOGUE_ZIP_MAX = 72 << 20;
+/**
+ * The largest zip in an entry's `large` list, which only Rig 2.8 and later read; the others keep the entry and its `newer`.
+ * Rig itself takes 264 MiB: this is what somebody should have to download for a plugin.
+ */
+export const CATALOGUE_LARGE_MAX = 160 << 20;
+export const LARGE_MIN_RIG = '2.8.0';
 
 /**
  * Add a release of a plugin to the catalogue, from its signed zip and the zip's URL (spec section 19). It takes the
@@ -1283,13 +1315,18 @@ export function catalogueAdd(indexPath, opts) {
   } catch (e) {
     return { ok: false, errors: [`${zip}: ${e.code || e.message}`], notes: [] };
   }
-  if (buf.length > CATALOGUE_ZIP_MAX) {
-    return { ok: false, errors: [`${basename(zip)}: ${(buf.length / 1048576).toFixed(1)} MiB. Rig 2.2 and earlier refuse a `
-      + `whole catalogue that lists a zip over ${CATALOGUE_ZIP_MAX >> 20} MiB`], notes: [] };
+  const mib = `${basename(zip)}: ${(buf.length / 1048576).toFixed(1)} MiB`;
+  const big = buf.length > CATALOGUE_ZIP_MAX;
+  if (buf.length > CATALOGUE_LARGE_MAX) {
+    return { ok: false, errors: [`${mib}; the catalogue takes at most ${CATALOGUE_LARGE_MAX >> 20} MiB`], notes: [] };
   }
   const v = verifyZip(buf, { keys });
   if (!v.ok) return { ok: false, errors: [`${basename(zip)}:`, ...v.errors], notes: [] };
   const m = v.manifest;
+  if (big && compareSemver(m.minRig, LARGE_MIN_RIG) < 0) {
+    return { ok: false, errors: [`${mib}. Rig 2.2 and earlier refuse a whole catalogue that lists a zip over `
+      + `${CATALOGUE_ZIP_MAX >> 20} MiB; a larger one needs "minRig": "${LARGE_MIN_RIG}" (it says ${m.minRig})`], notes: [] };
+  }
   const fileName = `${m.id}-${m.version}.zip`;
   if (typeof url !== 'string' || !/^https:\/\/[^\s/]+\/\S+$/.test(url)) {
     return { ok: false, errors: ['--url must be an https URL'], notes: [] };
@@ -1303,6 +1340,10 @@ export function catalogueAdd(indexPath, opts) {
     const r = cat.revoked.find((x) => x.id === m.id);
     if (r && r.versions.includes(m.version)) throw new Error(`${m.id} ${m.version} is revoked`);
     const old = cat.plugins.find((x) => x.id === m.id);
+    // the first release is the entry itself, which every Rig reads
+    const first = `${mib}. The catalogue needs a release of ${m.id} of at most ${CATALOGUE_ZIP_MAX >> 20} MiB beside it, `
+      + 'for the Rigs before ' + LARGE_MIN_RIG;
+    if (!old && big) throw new Error(first);
     if (!old) {
       cat.plugins.push(entry);
       return [`${m.id} ${m.version}: added`];
@@ -1323,6 +1364,7 @@ export function catalogueAdd(indexPath, opts) {
     if (list.length > 1 && old.kind !== m.kind) { // an entry has one kind for all its releases
       throw new Error(`${m.id}: ${old.version} is listed as ${old.kind}, not ${m.kind}`);
     }
+    if (list[0].zip.size > CATALOGUE_ZIP_MAX) throw new Error(first);
     // one entry, one name: the newest release's
     const next = entryOf({ ...old, name: list.at(-1) === entry ? m.name : old.name, kind: m.kind }, list);
     cat.plugins.splice(cat.plugins.indexOf(old), 1, next);
@@ -1356,7 +1398,8 @@ export function catalogueRevoke(indexPath, opts) {
     notes.push(`${id}: revoked ${versions.join(', ')}`);
     const live = cat.plugins.find((x) => x.id === id);
     const all = live ? releasesOf(live) : [];
-    const left = all.filter((x) => !r.versions.includes(x.version));
+    let left = all.filter((x) => !r.versions.includes(x.version));
+    if (left.length && left[0].zip.size > CATALOGUE_ZIP_MAX) left = []; // a large one can't be the entry by itself
     if (left.length < all.length) {
       cat.plugins.splice(cat.plugins.indexOf(live), 1, ...(left.length ? [entryOf(live, left)] : []));
       const out = all.filter((x) => !left.includes(x)).map((x) => x.version).join(', ');

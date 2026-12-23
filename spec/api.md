@@ -1,6 +1,6 @@
-# Worship Rig plugin API 1.5
+# Worship Rig plugin API 1.6
 
-Status: **1.5**, for Worship Rig 2.6. 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
+Status: **1.6**, for Worship Rig 2.8. 1.6 allows 160 sounds and 48 options, and songs that need less memory (§9.10). 1.5 adds `mini` on a panel's items (§9.6). **1.4 lets a plugin say where its notes and sounds sit round the listener** (§9.11):
 `play.spots`, `spot` in `play.notes`, `pos` in `sounds.play` / `sounds.set`, and Rig's Surround switch in a panel, **and adds the `songs` permission**: songs of its own in the user's library (§9.10). **1.3** (Rig 2.4)
 **added to 1.2's `play` permission** (§9.5): a note's own fade-in, `fade` in
 `play.notes`, and `play.level`, the level of your own notes. **1.2** (Rig 2.3) **added two permissions to 1.1:** `window` (an integration may have a window of
@@ -115,7 +115,7 @@ SIGNATURE.json       added by `rigp sign` when a plugin is signed (§16); never 
 | `content` | content packs | `{ "samples": [...], "patchPacks": [...], "pads": [...] }`: folders in Rig's existing formats; at least one list |
 | `panel` | no | API 1.1 (Rig 2.2), importers and integrations: `{ "title": "Ambient" }`, a tab in Perform's sidebar (§9.6). `title` is the tab's label, 1–12 characters of display text. Needs `"permissions": { "panel": true }` |
 | `window` | no | API 1.2 (Rig 2.3), integrations: `{ "entry": "window.html", "title": "Light show", "width": 720, "height": 460, "minWidth"?, "minHeight"? }`, a window of the plugin's own (§9.8). `title` is 1–24 characters of display text. Needs `"permissions": { "window": true }` |
-| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
+| `sounds` | no | API 1.2 (Rig 2.3), integrations: 1–32 recordings of the package (1–64 from API 1.3, 1–160 from API 1.6), `{ "id", "file", "label", "loop"?, "gain"?, "credit"? }` (§9.9). Needs `permissions.sounds` |
 
 Only the block for your own kind is allowed: an importer can't carry an `integration` block, and so on.
 
@@ -719,7 +719,7 @@ panel (rows included). It is required on an item that sends input and optional o
 | `text` | `text`, `tone?`: `"plain"` \| `"muted"` \| `"warn"` | — |
 | `button` | `id`, `label`, `style?`: `"primary"` \| `"plain"`, `pressed?` (a toggle look), `disabled?`, `mini?` | `{id}` |
 | `toggle` | `id`, `label`, `value` (a boolean), `disabled?`, `mini?` | `{id, value}` |
-| `choice` | `id`, `label?`, `options`: `[{value, label}]` (2–24), `value`, `disabled?` | `{id, value}` |
+| `choice` | `id`, `label?`, `options`: `[{value, label}]` (2–48; 2–24 below API 1.6), `value`, `disabled?` | `{id, value}` |
 | `slider` | `id`, `label`, `min`, `max`, `step?`, `value`, `valueText?`, `disabled?`, `mini?` | `{id, value}` |
 | `row` | `items`: 1–4 buttons or toggles, side by side | — |
 | `status` | `text`: one live line, announced politely | — |
@@ -874,7 +874,7 @@ loops and mixes them itself; your page never gets the audio data or a path, only
 song, through its master: master level, Fade out, the recorder and the meter all apply. A song's own effects don't, but
 for the Room share you ask for.
 
-**In the package.** The manifest's optional `sounds` lists 1 to 32 of them (1 to 64 with `"api": "1.3"`, Rig 2.4):
+**In the package.** The manifest's optional `sounds` lists 1 to 32 of them (1 to 64 with `"api": "1.3"`, Rig 2.4; 1 to 160 with `"api": "1.6"`, Rig 2.8):
 
 ```json
 "sounds": [
@@ -894,7 +894,7 @@ for the Room share you ask for.
 
 Mono or stereo, 8 to 192 kHz, 0.05 s to 15 minutes. Rig decodes each file once when it installs the plugin, and refuses the
 install with the reason if one can't be played. A package with a `sounds` list may be 256 MiB in all with 64 MiB a declared
-sound (otherwise 64 MiB and 32 MiB); a zip in Worship Rig's catalogue may be 72 MiB.
+sound (otherwise 64 MiB and 32 MiB); a zip in Worship Rig's catalogue may be 72 MiB, or 160 MiB with `"minRig": "2.8.0"` (§19.1).
 
 **The user's own.** The user adds files with **Add sounds…** on your page in Settings › Plugins, or through
 `sounds.import`. Rig copies each one, checks it, and tells the user about any it can't use. They are for your plugin only:
@@ -982,6 +982,7 @@ range is brought into it, as when a song file is imported.
 | `tempo` | 30 to 300, or null for none (the default) |
 | `volume` | The song's master level, 0 to 2, 1 = 0 dB (default 0.501, −6 dB) |
 | `notes` | Plain text, at most 2,000 characters |
+| `halfMemory` | API 1.6. true: Rig keeps the song's samples at 16 bits instead of 32, at half the memory (false). The difference is the noise of a CD; no other song changes |
 | `places` | 1 to 16 places, below |
 | `fx` | `reverb {size, damp, predelay, level, lowCut, highCut}`, `delay {time, feedback, pingpong, tone, sync, level}`, `chorus {rate, depth, level}`, `lofi {amount, wow, flutter, crackle, bits, tone, saturation}`, `eq {low, mid, high}` (dB), `comp {amount}` |
 
@@ -995,6 +996,7 @@ A place:
 | `pan`, `width` | −1 to 1 (0); 0 to 1.5 (1, the instrument's own) |
 | `octave`, `transpose` | −2 to 2; −12 to 12 semitones (0) |
 | `range` | `[low, high]`, MIDI notes 0 to 127 (`[0, 127]`) |
+| `reach` | API 1.6. `[low, high]`, whole keys 0 to 127: load only the samples these keys use (all of them). Count from the notes you send, before `octave` and `transpose`, over every key your music can be in. Any other key still plays, from the nearest sample there is; its own comes within a moment and stays |
 | `velocity` | `soft`, `normal`, `hard`, `fixed`, `custom` (`normal`); `fixedVelocity` 1 to 127 (100) and `touch {shape, min, max, top}` go with the last two |
 | `mono` | `off`, `lowest`, `highest` (`off`) |
 | `sustain`, `pedalHold` | true or false (true); 2 to 30 s or `"natural"` |
@@ -1328,6 +1330,9 @@ tokens and trust.
 - **1.5** (Rig 2.6) adds `mini` on a panel's items (§9.6). A plugin that sends it must say `"api": "1.5"` (Rig refuses it from an
   older one) and `"minRig": "2.6.0"` (`rigp validate` requires the two together). With the SDK, pass `api: '1.5'` to
   `createPlugin()`. Without it a plugin has a card on Rig 2.6 all the same.
+- **1.6** (Rig 2.8) takes 160 `sounds` (§9.9) and 48 options in a panel's choice (§9.6), and adds `halfMemory` and `reach` to
+  a song a plugin makes (§9.10). A plugin that uses any of them must say `"api": "1.6"` (Rig refuses it from an older one)
+  and `"minRig": "2.8.0"` (`rigp validate` requires the two together). With the SDK, pass `api: '1.6'` to `createPlugin()`.
 - Be a tolerant reader: ignore fields, events, error codes and `stop` reasons you don't know. The schemas' event and
   error enums are 1.0's set; don't enforce them on what you receive.
 
@@ -1486,6 +1491,10 @@ version that runs there. So an entry may hold later releases beside its own:
   the entry's own release and `newer`. What Available shows, updates, installs and the download checks all use that
   release. When none fits, Available says which Rig the plugin needs: the lowest `minRig` listed.
 - A malformed `newer` makes the whole catalogue invalid, as any malformed entry does.
+- **`large`** (from Rig 2.8) is a second list like `newer`, for releases whose zip is over 72 MiB, up to 160 MiB, with a
+  `minRig` of 2.8.0 or later. They can't be in `newer`: Rig 2.2 reads that and refuses the whole catalogue for one zip over
+  72 MiB. Earlier Rigs don't look at `large` and offer the entry or a `newer` release. So a plugin needs a release of at most
+  72 MiB in the catalogue before it can have a large one. `rigp catalogue add` puts each release in the right list.
 - `rigp catalogue add` puts a release where it belongs. It takes the place of every older version that needs the same
   Rig or a later one; an older version for earlier Rigs stays. So 1.1.0 for Rig 2.2.0 goes in `newer` beside 1.0.1 for
   Rig 2.1.0, and a later 1.0.2 for Rig 2.1.0 replaces 1.0.1. A version is refused as a downgrade when a newer one listed
